@@ -2,7 +2,7 @@
 // Token: sha256(cert:paquete::seed:minutoEpoch).minutoEpoch
 // Servidores: base64(base64) -> AES-256-CBC (llave e IV fijos del sitio) -> JSON
 
-const VERSION_PLUGIN = "1.3.1";
+const VERSION_PLUGIN = "1.3.2";
 
 const BASE = "https://pelisjuanita.com/tv/app";
 const ORIGEN = "https://pelisjuanita.com";
@@ -103,6 +103,31 @@ function poster(p) {
   return ORIGEN + (s.charAt(0) === "/" ? s : "/" + s);
 }
 
+const IMG_KEYS = ["img_frente", "poster", "poster_url", "portada", "caratula", "imagen", "image", "img", "cover", "thumbnail", "thumb", "poster_path", "img_fondo", "backdrop", "backdrop_path", "fondo"];
+function urlImg(v) {
+  v = String(v).trim();
+  if (/^\/[A-Za-z0-9_-]{20,}\.(jpe?g|png|webp)$/.test(v)) return "https://image.tmdb.org/t/p/w500" + v; // ruta corta de TMDB
+  return poster(v);
+}
+function posterOf(d) {
+  for (const k of IMG_KEYS) { const v = d[k]; if (typeof v === "string" && v.trim()) return urlImg(v); }
+  for (const k in d) {
+    const v = d[k];
+    if (typeof v === "string" && /\.(jpe?g|png|webp)(\?|$)/i.test(v) && !/fondo|backdrop|banner/i.test(k)) return urlImg(v);
+  }
+  return undefined;
+}
+// Una sola vez: anota los nombres de los campos del primer título para ver dónde viene la imagen.
+let DIAG = false;
+function diagCampos(d) {
+  if (DIAG || !d || typeof d !== "object") return;
+  DIAG = true;
+  const ks = Object.keys(d).slice(0, 40);
+  kino.log("campos del título: " + ks.join(","));
+  const im = ks.filter((k) => typeof d[k] === "string" && /(jpe?g|png|webp|img|poster|imagen|portada)/i.test(k + d[k])).map((k) => k + "=" + String(d[k]).slice(0, 80));
+  if (im.length) kino.log("campos de imagen: " + im.join(" | "));
+}
+
 function generos(txt) {
   if (!txt) return undefined;
   const out = [];
@@ -156,10 +181,10 @@ function item(d) {
     ref: (serie ? "s:" : "m:") + slug,
     title: d.titulo || d.nombre || "Sin título",
     kind: serie ? "series" : "movie",
-    poster: poster(d.img_frente || d.img_fondo),
+    poster: posterOf(d),
     overview: d.sinopsis || undefined,
     genres: generos(d.genero),
-    ids: d.TMDbId ? { tmdb: Number(d.TMDbId) || undefined } : undefined
+    ids: (d.TMDbId || d.tmdb_id || d.tmdb) ? { tmdb: Number(d.TMDbId || d.tmdb_id || d.tmdb) || undefined } : undefined
   };
   const fondo = poster(d.img_fondo);
   if (fondo && fondo !== it.poster) it.backdrop = fondo;
@@ -358,6 +383,31 @@ async function capturar(url) {
 
 /* ---------- catálogo ---------- */
 
+// Si un título no trae portada pero sí número de TMDB, se pide la portada a TMDB (kino.tmdb).
+const TM_POSTER = {};
+async function llenarPortadas(items, max) {
+  if (typeof kino.tmdb !== "function") return;
+  const falta = items.filter((it) => !it.poster && it.ids && it.ids.tmdb).slice(0, max);
+  if (!falta.length) return;
+  let nuevas = 0;
+  await Promise.race([
+    Promise.all(falta.map(async (it) => {
+      const key = it.kind + it.ids.tmdb;
+      if (TM_POSTER[key] === undefined) {
+        try {
+          const d = await kino.tmdb("/" + (it.kind === "series" ? "tv" : "movie") + "/" + it.ids.tmdb, { language: "es-MX" });
+          TM_POSTER[key] = d && d.poster_path ? "https://image.tmdb.org/t/p/w342" + d.poster_path : "";
+          nuevas++;
+        } catch (e) { TM_POSTER[key] = ""; }
+      }
+      if (TM_POSTER[key]) it.poster = TM_POSTER[key];
+    })),
+    kino.sleep(5000),
+  ]);
+  kino.log("portadas desde TMDB: " + falta.filter((it) => it.poster).length + " de " + falta.length);
+}
+
+
 function sinAcentos(s) {
   return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9ñ]+/g, " ").trim();
 }
@@ -388,6 +438,7 @@ async function leerHome(maxPag) {
         filas.push(fila);
       }
       for (const d of sec.data || []) {
+        diagCampos(d);
         const it = item(d);
         if (!it) continue;
         if (fila._refs[it.ref]) continue;
@@ -403,6 +454,9 @@ async function leerHome(maxPag) {
 export async function home() {
   await kino.sleep(0);
   const filas = (await leerHome(3)).filter((f) => f.items.length);
+  const primeros = [];
+  for (const f of filas) for (const it of f.items.slice(0, 6)) primeros.push(it);
+  await llenarPortadas(primeros, 45);
   const primero = filas[0] && filas[0].items[0];
   kino.log("home: " + filas.length + " filas; ejemplo de portada: " + String((primero && primero.poster) || "ninguna").slice(0, 120));
   return filas.map((f) => ({ id: f.id, title: f.title, genre: f.genre, items: f.items }));
@@ -450,6 +504,7 @@ async function todoElCatalogo(pag) {
       kino.log("catálogo: home.php falló " + String((e && (e.code || e.message)) || e).slice(0, 50));
     }
   }
+  await llenarPortadas(items, 30);
   kino.log("catálogo completo pág " + pag + "/" + total + ": " + items.length);
   const out = { items };
   if (pag < total && items.length) out.next = String(pag + 1);
@@ -503,6 +558,7 @@ export async function search(arg) {
     }
   }
 
+  await llenarPortadas(items, 30);
   const out = { items };
   if (pag < total && items.length) out.next = String(pag + 1);
   return out;
