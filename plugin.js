@@ -2,7 +2,7 @@
 // Token: sha256(cert:paquete::seed:minutoEpoch).minutoEpoch
 // Servidores: base64(base64) -> AES-256-CBC (llave e IV fijos del sitio) -> JSON
 
-const VERSION_PLUGIN = "1.2.0";
+const VERSION_PLUGIN = "1.3.1";
 
 const BASE = "https://pelisjuanita.com/tv/app";
 const ORIGEN = "https://pelisjuanita.com";
@@ -14,11 +14,6 @@ const UA   = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (K
 const HDR  = { "User-Agent": UA, Accept: "application/json" };
 const SEED_TTL = 3600000;
 const MAX_ALT  = 8;
-const SOCIAL   = "kinotvapp/kino-social";
-const SHEET    = "compartir";
-const POR_PAGINA = 20;
-const POR_TANDA  = 40;
-const PREVIEW     = 10;
 
 const BUENOS = /vimeus|vimeos|callistanise|vidhide|voe\.sx|streamtape|hglink/i;
 const MALOS  = /waaw|filemoon|seriesplayer|bysesukior|savefiles|morencius/i;
@@ -48,7 +43,6 @@ const GEN = {
   mecha: "anime", escolar: "anime"
 };
 
-let cache = { filas: null, mapa: null, filasPorId: null, detalle: null, error: null };
 
 function enc(v) { return encodeURIComponent(String(v)); }
 function en(ctx) { return String((ctx && ctx.lang) || kino.lang || "").startsWith("en"); }
@@ -101,9 +95,11 @@ async function api(ruta, extra, espera) {
 
 function poster(p) {
   if (!p) return undefined;
-  const s = String(p).trim();
+  let s = String(p).trim();
   if (!s) return undefined;
-  if (/^https?:\/\//i.test(s)) return s;
+  if (s.indexOf("//") === 0) s = "https:" + s;
+  if (/^http:\/\//i.test(s)) s = "https://" + s.slice(7); // Kino solo abre imágenes por https
+  if (/^https:\/\//i.test(s)) return s;
   return ORIGEN + (s.charAt(0) === "/" ? s : "/" + s);
 }
 
@@ -139,13 +135,19 @@ function esVivo(d) {
   return true;
 }
 
+const TIPOS_RAROS = {};
 function item(d) {
   if (!d || esVivo(d)) return null;
-  const tipo = String(d.tipo || "").toUpperCase();
-  if (tipo && tipo !== "SERIES" && tipo !== "PELICULAS" && tipo !== "PELICULA" && tipo !== "MOVIE") {
-    if (tipo !== "TV") return null;
+  const tipo = String(d.tipo || "").toUpperCase().trim();
+  const temporadas = Number(d.temporadas) > 0;
+  let serie;
+  if (/SERIE|DORAMA|NOVELA|ANIME|TEMPORADA/.test(tipo) || temporadas) serie = true;
+  else if (!tipo || /PEL[IÍ]CULA|MOVIE|FILM/.test(tipo) || tipo === "TV") serie = false;
+  else if (/CANAL|LIVE|VIVO|RADIO|STREAM/.test(tipo)) return null;
+  else {
+    serie = false;
+    if (!TIPOS_RAROS[tipo]) { TIPOS_RAROS[tipo] = 1; kino.log("tipo nuevo: " + tipo.slice(0, 20) + " (lo trato como película)"); }
   }
-  const serie = tipo === "SERIES";
   const slug = String(d.slug || d.id || "");
   if (!slug) return null;
   const anio = String(d.fecha_estreno || d["año"] || "").slice(0, 4);
@@ -155,10 +157,12 @@ function item(d) {
     title: d.titulo || d.nombre || "Sin título",
     kind: serie ? "series" : "movie",
     poster: poster(d.img_frente || d.img_fondo),
-    plot: d.sinopsis || undefined,
+    overview: d.sinopsis || undefined,
     genres: generos(d.genero),
     ids: d.TMDbId ? { tmdb: Number(d.TMDbId) || undefined } : undefined
   };
+  const fondo = poster(d.img_fondo);
+  if (fondo && fondo !== it.poster) it.backdrop = fondo;
   if (anio && Number(anio) > 1880) it.year = Number(anio);
   if (d.es_adulto === 1 || d.es_adulto === "1") it.adult = true;
   return it;
@@ -354,16 +358,26 @@ async function capturar(url) {
 
 /* ---------- catálogo ---------- */
 
-export async function home() {
-  await kino.sleep(0);
+function sinAcentos(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9ñ]+/g, " ").trim();
+}
+
+// Lee las filas del inicio. La primera página dice cuántas hay; las demás se piden a la vez.
+async function leerHome(maxPag) {
   const filas = [];
   const porCat = {};
-  let total = 1;
-  const MAX_PAG = 3;
-
-  for (let pag = 1; pag <= Math.min(total, MAX_PAG); pag++) {
-    const j = await api("home.php?q=&pagina=" + pag, null, 9000);
-    total = Math.max(1, Number(j && j.total_paginas) || 1);
+  const j1 = await api("home.php?q=&pagina=1", null, 9000);
+  const total = Math.max(1, Number(j1 && j1.total_paginas) || 1);
+  const paginas = [j1];
+  const resto = [];
+  for (let p = 2; p <= Math.min(total, maxPag); p++) {
+    resto.push(api("home.php?q=&pagina=" + p, null, 9000).catch((e) => {
+      kino.log("home: página " + p + " falló " + String((e && e.message) || e).slice(0, 50));
+      return null;
+    }));
+  }
+  for (const j of await Promise.all(resto)) paginas.push(j);
+  for (const j of paginas) {
     for (const sec of (j && j.sections) || []) {
       const cat = String(sec.categoria || "Destacados").trim() || "Destacados";
       let fila = porCat[cat];
@@ -383,26 +397,112 @@ export async function home() {
       }
     }
   }
-
-  return filas
-    .filter((f) => f.items.length)
-    .map((f) => ({ id: f.id, title: f.title, genre: f.genre, items: f.items }));
+  return filas;
 }
 
-export async function search({ query, cursor }) {
+export async function home() {
   await kino.sleep(0);
-  const q = String(query || "").trim();
-  if (!q) return { items: [] };
-  const pag = Number(cursor) || 1;
-  const j = await api("buscar.php?q=" + enc(q) + "&pagina=" + pag);
+  const filas = (await leerHome(3)).filter((f) => f.items.length);
+  const primero = filas[0] && filas[0].items[0];
+  kino.log("home: " + filas.length + " filas; ejemplo de portada: " + String((primero && primero.poster) || "ninguna").slice(0, 120));
+  return filas.map((f) => ({ id: f.id, title: f.title, genre: f.genre, items: f.items }));
+}
+
+// Catálogo del inicio guardado 10 minutos: sirve de respaldo cuando la búsqueda del sitio no encuentra un título.
+let CATALOGO = null;
+async function catalogoLocal() {
+  if (CATALOGO && Date.now() - CATALOGO.t < 600000) return CATALOGO.items;
   const items = [];
-  for (const d of (j && j.datos) || []) {
-    const it = item(d);
-    if (!it) continue;
-    items.push(it);
-    if (items.length >= 100) break;
+  const vistos = {};
+  for (const f of await leerHome(6)) {
+    for (const it of f.items) { if (!vistos[it.ref]) { vistos[it.ref] = 1; items.push(it); } }
   }
-  const total = Number(j && j.total_paginas) || 1;
+  CATALOGO = { t: Date.now(), items };
+  return items;
+}
+
+// Búsqueda vacía: recorre todo el catálogo por páginas (primero la búsqueda del sitio sin texto; si no responde, las páginas del inicio).
+async function todoElCatalogo(pag) {
+  let items = [];
+  let total = 1;
+  try {
+    const j = await api("buscar.php?q=&pagina=" + pag);
+    total = Math.max(1, Number(j && j.total_paginas) || 1);
+    for (const d of (j && (j.datos || j.resultados || j.data)) || []) {
+      const it = item(d);
+      if (it) items.push(it);
+    }
+  } catch (e) {
+    kino.log("catálogo: buscar.php sin texto falló " + String((e && (e.code || e.message)) || e).slice(0, 50));
+  }
+  if (!items.length) {
+    try {
+      const j = await api("home.php?q=&pagina=" + pag, null, 9000);
+      total = Math.max(1, Number(j && j.total_paginas) || 1);
+      const vistos = {};
+      for (const sec of (j && j.sections) || []) {
+        for (const d of sec.data || []) {
+          const it = item(d);
+          if (it && !vistos[it.ref]) { vistos[it.ref] = 1; items.push(it); }
+        }
+      }
+    } catch (e) {
+      kino.log("catálogo: home.php falló " + String((e && (e.code || e.message)) || e).slice(0, 50));
+    }
+  }
+  kino.log("catálogo completo pág " + pag + "/" + total + ": " + items.length);
+  const out = { items };
+  if (pag < total && items.length) out.next = String(pag + 1);
+  return out;
+}
+
+export async function search(arg) {
+  await kino.sleep(0);
+  const o = arg && typeof arg === "object" ? arg : { query: arg };
+  const q = String(o.query != null ? o.query : (o.q != null ? o.q : (o.text != null ? o.text : (o.term != null ? o.term : "")))).trim();
+  const pag = Number(o.cursor) || 1;
+  if (!q) return await todoElCatalogo(pag);
+
+  // 1) Búsqueda del sitio; si no trae nada, se repite sin acentos ni signos.
+  const variantes = [q];
+  const limpio = sinAcentos(q);
+  if (limpio && limpio !== q.toLowerCase()) variantes.push(limpio);
+  let items = [];
+  let total = 1;
+  let crudos = 0;
+  for (const v of variantes) {
+    try {
+      const j = await api("buscar.php?q=" + enc(v) + "&pagina=" + pag);
+      const lista = (j && (j.datos || j.resultados || j.data)) || [];
+      crudos += Array.isArray(lista) ? lista.length : 0;
+      total = Math.max(total, Number(j && j.total_paginas) || 1);
+      for (const d of Array.isArray(lista) ? lista : []) {
+        const it = item(d);
+        if (it) items.push(it);
+        if (items.length >= 100) break;
+      }
+    } catch (e) {
+      kino.log("buscar '" + v.slice(0, 30) + "' falló: " + String((e && (e.code || e.message)) || e).slice(0, 50));
+    }
+    if (items.length) break;
+  }
+  kino.log("buscar '" + q.slice(0, 30) + "': " + crudos + " del sitio, " + items.length + " válidos");
+
+  // 2) Respaldo: buscar el título dentro del catálogo del inicio.
+  if (!items.length && pag === 1) {
+    try {
+      const palabras = sinAcentos(q).split(" ").filter(Boolean);
+      const cat = await catalogoLocal();
+      items = cat.filter((it) => {
+        const t2 = sinAcentos(it.title);
+        return palabras.every((w) => t2.indexOf(w) >= 0);
+      }).slice(0, 60);
+      kino.log("buscar en el catálogo del inicio: " + items.length + " de " + cat.length);
+    } catch (e) {
+      kino.log("buscar en el catálogo falló: " + String((e && (e.code || e.message)) || e).slice(0, 50));
+    }
+  }
+
   const out = { items };
   if (pag < total && items.length) out.next = String(pag + 1);
   return out;
@@ -541,407 +641,3 @@ export async function resolve(ref) {
   });
 }
 
-/* ---------- compartir ---------- */
-
-async function enviarCompartir(v, share, installed, ctx) {
-  await kino.sleep(0);
-  const texto = String(v.shareText || "").trim().slice(0, 500);
-  const conTitulo = !!share && v.shareTitle !== false;
-  if (!texto && !conTitulo) {
-    return { toast: t("Escribe algo o adjunta el título.", "Write something or attach the title.", ctx) };
-  }
-  if (typeof kino.plugins !== "object") {
-    return { toast: t("Actualiza Kino para compartir en Kino Social.", "Update Kino to share on Kino Social.", ctx) };
-  }
-  const arg = { from: "PelisJuanita" };
-  if (texto) arg.text = texto;
-  if (conTitulo) arg.title = { kind: share.kind === "series" ? "series" : "movie", tmdb: Number(share.tmdb) };
-  try {
-    await kino.plugins.call("social", "share", arg);
-    return {
-      ui: [{ close: SHEET }],
-      state: { share: null },
-      toast: t("Listo: tienes el borrador en Kino Social para revisarlo y publicarlo.",
-               "Done: the draft waits in Kino Social for you to review and publish it.", ctx)
-    };
-  } catch (e) {
-    const code = e && e.code;
-    if (code === "provider_missing" && (!installed || installed[SOCIAL] !== true)) {
-      return {
-        ui: [{ close: SHEET }],
-        go: { installPlugin: { repo: SOCIAL } },
-        toast: t("Instala Kino Social para compartir.", "Install Kino Social to share.", ctx)
-      };
-    }
-    if (code === "provider_missing") {
-      return { toast: t("Kino Social está apagado o le falta configurarse: revísalo en Plugins.",
-                        "Kino Social is off or needs setting up: check it in Plugins.", ctx) };
-    }
-    if (code === "not_declared") {
-      return { toast: t("Actualiza Kino Social para compartir.", "Update Kino Social to share.", ctx) };
-    }
-    return { toast: t("No se pudo enviar a Kino Social. Inténtalo de nuevo.",
-                      "Could not send to Kino Social. Try again.", ctx) };
-  }
-}
-
-function hojaCompartir(share, ctx) {
-  const hijos = [
-    {
-      type: "TextField", key: "shareText", multiline: true, maxLines: 6, maxLength: 500,
-      labelText: t("Qué quieres contar", "What do you want to say", ctx),
-      labelTextEn: "What do you want to say"
-    }
-  ];
-  if (share) {
-    hijos.push({
-      type: "Switch", key: "shareTitle", value: true,
-      labelText: t("Adjuntar el título", "Attach the title", ctx),
-      labelTextEn: "Attach the title"
-    });
-  }
-  hijos.push({
-    type: "Text", style: "caption", color: "muted",
-    text: "Llega a Kino Social como borrador: allá lo revisas y lo publicas.",
-    textEn: "It reaches Kino Social as a draft: you review and post it there."
-  });
-  hijos.push({
-    type: "ElevatedButton", key: "shareSend", icon: "send", submit: true,
-    labelText: t("Enviar a Kino Social", "Send to Kino Social", ctx),
-    labelTextEn: "Send to Kino Social"
-  });
-  return {
-    type: "BottomSheet", key: SHEET,
-    title: t("Compartir en Kino Social", "Share on Kino Social", ctx),
-    titleEn: "Share on Kino Social",
-    children: [{
-      type: "Form", key: "shareForm", gap: 12,
-      onSubmitted: { event: "sendShare", timeoutMs: 15000 },
-      children: hijos
-    }]
-  };
-}
-
-/* ---------- pantalla ---------- */
-
-function barra(titulo, ctx, opts) {
-  const o = opts || {};
-  const leading = o.back
-    ? {
-        type: "IconButton", icon: "arrow_back",
-        labelText: t("Atrás", "Back", ctx), labelTextEn: "Back",
-        onPressed: { event: "back" }
-      }
-    : {
-        type: "IconButton", icon: "close",
-        labelText: t("Cerrar", "Close", ctx), labelTextEn: "Close",
-        onPressed: { close: true }
-      };
-  return {
-    type: "AppBar", mergeWithKinoBar: true, dense: true,
-    title: titulo, titleEn: o.titleEn, leading, actions: o.actions
-  };
-}
-
-function esqueleto() {
-  return { type: "Skeleton", shape: "block", height: 96 };
-}
-
-function filaTexto(txt) {
-  return { type: "Text", text: txt, style: "h5", canRequestFocus: true };
-}
-
-function tarjeta(it, ctx) {
-  return {
-    type: "ListTile",
-    leading: it.poster ? { type: "Image", url: it.poster, width: 56, aspect: "2:3", alt: it.title } : undefined,
-    title: it.title + (it.year ? " (" + it.year + ")" : ""),
-    subtitle: it.kind === "series" ? t("Serie", "Series", ctx) : t("Película", "Movie", ctx),
-    subtitleEn: it.kind === "series" ? "Series" : "Movie",
-    onTap: { event: "detalle", arg: it.id }
-  };
-}
-
-function botonMas(evento, etiqueta, etiquetaEn, arg) {
-  const b = {
-    type: "ElevatedButton",
-    labelText: etiqueta, labelTextEn: etiquetaEn,
-    onPressed: { event: evento }
-  };
-  if (arg) b.onPressed.arg = arg;
-  return b;
-}
-
-async function cargarHome() {
-  cache.error = null;
-  try {
-    const filas = await home();
-    const mapa = {};
-    const filasPorId = {};
-    for (const f of filas) {
-      filasPorId[f.id] = f;
-      for (const it of f.items) mapa[it.id] = it;
-    }
-    cache.filas = filas;
-    cache.mapa = mapa;
-    cache.filasPorId = filasPorId;
-  } catch (e) {
-    cache.filas = null;
-    cache.mapa = null;
-    cache.filasPorId = null;
-    cache.error = (e && e.code) || "unavailable";
-  }
-}
-
-async function cargarDetalle(ref, base) {
-  cache.detalle = null;
-  const det = await detalle(ref);
-  const d = (det && (det.datos || det)) || {};
-  const serie = String(ref).charAt(0) === "s";
-  const info = {
-    ref,
-    titulo: d.titulo || d.nombre || (base && base.title) || t("Título", "Title"),
-    kind: serie ? "series" : "movie",
-    tmdb: Number(d.TMDbId) || (base && base.tmdb) || undefined,
-    plot: d.sinopsis || undefined,
-    poster: poster(d.img_frente || d.img_fondo),
-    eps: []
-  };
-  if (serie) {
-    try {
-      const r = await episodes(ref);
-      info.eps = (r && r.episodes) || [];
-    } catch (e) {}
-  }
-  cache.detalle = info;
-}
-
-function pantallaMain(ctx, state) {
-  const kids = [];
-  const filas = cache.filas;
-
-  if (cache.error) {
-    kids.push({
-      type: "Text",
-      text: t("No se pudo cargar el catálogo. Revisa tu conexión y vuelve a intentarlo.",
-              "The catalog could not load. Check your connection and try again.", ctx),
-      canRequestFocus: true
-    });
-    kids.push({
-      type: "ElevatedButton",
-      labelText: t("Reintentar", "Retry", ctx), labelTextEn: "Retry",
-      onPressed: { event: "refresh" }
-    });
-  } else if (!filas) {
-    kids.push(esqueleto(), esqueleto(), esqueleto());
-  } else {
-    kids.push({
-      type: "Text",
-      text: t("Películas y series en español. Toca un título para abrirlo.",
-              "Movies and series in Spanish. Tap a title to open it.", ctx),
-      canRequestFocus: true
-    });
-    for (const f of filas) {
-      kids.push(filaTexto(f.title));
-      for (const it of f.items.slice(0, PREVIEW)) kids.push(tarjeta(it, ctx));
-      if (f.items.length > PREVIEW) {
-        kids.push(botonMas("verTodo",
-          t("Ver todo (" + f.items.length + ")", "See all (" + f.items.length + ")", ctx),
-          "See all (" + f.items.length + ")", f.id));
-      }
-    }
-  }
-
-  return {
-    type: "Scaffold",
-    appBar: barra("PelisJuanita", ctx, {
-      actions: [{
-        type: "IconButton", key: "shareBar", icon: "share",
-        labelText: t("Compartir", "Share", ctx), labelTextEn: "Share",
-        onPressed: { event: "openShare", arg: "" }
-      }]
-    }),
-    body: {
-      type: "SingleChildScrollView",
-      children: [{ type: "Column", padding: 16, gap: 12, children: kids }, hojaCompartir(state.share || null, ctx)]
-    }
-  };
-}
-
-function pantallaLista(ctx, state) {
-  const fila = cache.filasPorId && cache.filasPorId[state.rowId];
-  const pag = Number(state.listaPag) || 0;
-
-  if (!fila) {
-    return {
-      type: "Scaffold",
-      appBar: barra(t("Lista", "List", ctx), ctx, { back: true }),
-      body: { type: "SingleChildScrollView", children: [esqueleto(), esqueleto()] }
-    };
-  }
-
-  const vistos = (pag + 1) * POR_PAGINA;
-  const kids = [{
-    type: "Text",
-    text: t(fila.items.length + " títulos", fila.items.length + " titles", ctx),
-    canRequestFocus: true
-  }];
-  for (const it of fila.items.slice(0, vistos)) kids.push(tarjeta(it, ctx));
-  if (fila.items.length > vistos) {
-    kids.push(botonMas("masLista", t("Cargar más", "Load more", ctx), "Load more"));
-  }
-
-  return {
-    type: "Scaffold",
-    appBar: barra(fila.title, ctx, { back: true }),
-    body: { type: "SingleChildScrollView", children: [{ type: "Column", padding: 16, gap: 12, children: kids }] }
-  };
-}
-
-function pantallaDetalle(ctx, state) {
-  const info = cache.detalle;
-  if (!info) {
-    return {
-      type: "Scaffold",
-      appBar: barra(t("Detalle", "Detail", ctx), ctx, { back: true }),
-      body: { type: "SingleChildScrollView", children: [esqueleto(), esqueleto()] }
-    };
-  }
-
-  const kids = [];
-  if (info.poster) kids.push({ type: "Image", url: info.poster, width: 140, aspect: "2:3", alt: info.titulo });
-  kids.push({ type: "Text", text: info.titulo, style: "h3", canRequestFocus: true });
-  kids.push({
-    type: "Text",
-    text: info.kind === "series" ? t("Serie", "Series", ctx) : t("Película", "Movie", ctx),
-    canRequestFocus: true
-  });
-  if (info.plot) kids.push({ type: "Text", text: info.plot, canRequestFocus: true });
-  kids.push({
-    type: "ElevatedButton",
-    labelText: t("Reproducir", "Play", ctx), labelTextEn: "Play", icon: "play",
-    onPressed: { go: { play: { ref: info.ref, kind: info.kind, id: idSeguro(info.ref), title: info.titulo } } }
-  });
-  if (info.tmdb) {
-    kids.push({
-      type: "TextButton", icon: "share",
-      labelText: t("Compartir", "Share", ctx), labelTextEn: "Share",
-      onPressed: { event: "openShare", arg: "title" }
-    });
-  }
-
-  if (info.eps.length) {
-    const pag = Number(state.epsPag) || 0;
-    const vistos = (pag + 1) * POR_TANDA;
-    kids.push(filaTexto(t("Capítulos", "Episodes", ctx)));
-    for (const e of info.eps.slice(0, vistos)) {
-      kids.push({
-        type: "ListTile",
-        title: e.title || t("Capítulo ", "Episode ", ctx) + e.number,
-        subtitle: t("Temporada ", "Season ", ctx) + e.season + " · " + t("Episodio ", "Episode ", ctx) + e.number,
-        onTap: { go: { play: { ref: e.ref, kind: "episode", id: idSeguro(e.ref), title: e.title || info.titulo } } }
-      });
-    }
-    if (info.eps.length > vistos) {
-      kids.push(botonMas("masEps", t("Ver más capítulos", "More episodes", ctx), "More episodes"));
-    }
-  }
-
-  return {
-    type: "Scaffold",
-    appBar: barra(info.titulo, ctx, { back: true }),
-    body: {
-      type: "SingleChildScrollView",
-      children: [{ type: "Column", padding: 16, gap: 12, children: kids }, hojaCompartir(state.share || null, ctx)]
-    }
-  };
-}
-
-export async function screen(ctx) {
-  await kino.sleep(0);
-  const c = ctx || {};
-  const state = c.state || {};
-  const ruta = (c.route && c.route.name) || "main";
-  if (ruta === "detalle") return pantallaDetalle(c, state);
-  if (ruta === "lista") return pantallaLista(c, state);
-  return pantallaMain(c, state);
-}
-
-export async function screenEvent(ev) {
-  await kino.sleep(0);
-  const e = ev || {};
-  const name = e.name;
-  const arg = e.arg;
-  const state = e.state || {};
-  const installed = e.installed || {};
-  const ruta = (e.route && e.route.name) || "main";
-
-  if (name === "open") {
-    const args = (e.route && e.route.args) || {};
-    if (ruta === "detalle") {
-      const ref = typeof args.ref === "string" ? args.ref : null;
-      if (ref) {
-        try { await cargarDetalle(ref, { title: args.title, tmdb: args.tmdb }); } catch (x) { cache.detalle = null; }
-      }
-    } else if (ruta === "lista") {
-      if (!cache.filas) await cargarHome();
-      return { state: { listaPag: 0, rowId: typeof args.rowId === "string" ? args.rowId : "" } };
-    } else if (!cache.filas) {
-      await cargarHome();
-    }
-    return { state: { listo: true } };
-  }
-
-  if (name === "refresh") {
-    if (ruta === "detalle" && cache.detalle) {
-      try { await cargarDetalle(cache.detalle.ref, cache.detalle); }
-      catch (x) { return { toast: t("No se pudo cargar el título.", "The title could not load.", e) }; }
-      return { state: { listo: true } };
-    }
-    await cargarHome();
-    return { state: { listo: true } };
-  }
-
-  if (name === "detalle" && arg) {
-    const it = cache.mapa && cache.mapa[String(arg)];
-    if (!it) return { toast: t("Ese título ya no está en la lista.", "That title is no longer in the list.", e) };
-    try {
-      await cargarDetalle(it.ref, it);
-    } catch (x) {
-      return { toast: t("No se pudo cargar el título.", "The title could not load.", e) };
-    }
-    return { route: { push: "detalle", params: { ref: it.ref } }, state: { epsPag: 0 } };
-  }
-
-  if (name === "verTodo" && arg) {
-    const fila = cache.filasPorId && cache.filasPorId[String(arg)];
-    if (!fila) return { toast: t("Esa lista ya no está.", "That list is gone.", e) };
-    return { route: { push: "lista", params: { rowId: fila.id } }, state: { listaPag: 0, rowId: fila.id } };
-  }
-
-  if (name === "masLista") return { state: { listaPag: (Number(state.listaPag) || 0) + 1 } };
-  if (name === "masEps") return { state: { epsPag: (Number(state.epsPag) || 0) + 1 } };
-
-  if (name === "back") return { route: { pop: true } };
-
-  if (name === "openShare") {
-    const info = cache.detalle;
-    const share = arg === "title" && info && info.tmdb
-      ? { kind: info.kind, tmdb: info.tmdb, name: info.titulo }
-      : null;
-    const texto = share
-      ? (en(e) ? 'I\'m watching "' + share.name + '"' : "Estoy viendo «" + share.name + "»")
-      : "";
-    return {
-      state: { share, inputs: { shareText: texto, shareTitle: !!share } },
-      ui: [{ open: SHEET }]
-    };
-  }
-
-  if (name === "sendShare") {
-    const v = Object.assign({}, state.inputs || {}, (e.value && typeof e.value === "object") ? e.value : {});
-    return enviarCompartir(v, state.share || null, installed, e);
-  }
-
-  return null;
-}
