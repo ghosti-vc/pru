@@ -2,26 +2,13 @@
   "id": "pelisjuanita",
   "name": "MovieX",
   "description": "Películas y series, en español.",
-  "version": "1.2.0",
+  "version": "1.3.1",
   "apiVersion": 20,
   "entry": "plugin.js",
   "icon": "",
-  "hosts": ["pelisjuanita.com", "image.tmdb.org"],
+  "hosts": ["pelisjuanita.com", "www.pelisjuanita.com", "*.pelisjuanita.com", "image.tmdb.org"],
   "fetchHosts": "any",
   "streamHosts": "any",
   "browser": true,
-  "capabilities": ["home", "search", "episodes", "resolve", "screen", "download"],
-  "screen": {
-    "label": "PelisJuanita",
-    "labelEn": "PelisJuanita",
-    "icon": "movie",
-    "menuOpens": "screen",
-    "opensFrom": ["menu", "settings"],
-    "settingsIn": "screen"
-  },
-  "openFrom": { "routes": ["detalle"] },
-  "consumes": {
-    "social": { "repo": "kinotvapp/kino-social", "door": "wall", "calls": ["share"] }
-  },
-  "recommends": ["kinotvapp/kino-social"]
+  "capabilities": ["home", "search", "episodes", "resolve", "download"]
 }
