@@ -2,7 +2,7 @@
   "id": "pelisjuanita",
   "name": "MovieX",
   "description": "Películas y series, en español.",
-  "version": "1.3.2",
+  "version": "1.3.4",
   "apiVersion": 20,
   "entry": "plugin.js",
   "icon": "",
