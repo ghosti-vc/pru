@@ -2,7 +2,7 @@
 // Token: sha256(cert:paquete::seed:minutoEpoch).minutoEpoch
 // Servidores: base64(base64) -> AES-256-CBC (llave e IV fijos del sitio) -> JSON
 
-const VERSION_PLUGIN = "1.1.7";
+const VERSION_PLUGIN = "1.2.0";
 
 const BASE = "https://pelisjuanita.com/tv/app";
 const ORIGEN = "https://pelisjuanita.com";
@@ -14,31 +14,41 @@ const UA   = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (K
 const HDR  = { "User-Agent": UA, Accept: "application/json" };
 const SEED_TTL = 3600000;
 const MAX_ALT  = 8;
-const ESPERA_FALLO = 600000;
 const SOCIAL   = "kinotvapp/kino-social";
 const SHEET    = "compartir";
+const POR_PAGINA = 20;
+const POR_TANDA  = 40;
+const PREVIEW     = 10;
 
-const BUENOS = /vimeus|vimeos|callistanise|vidhide|voe\.sx|streamtape|hglink|hanerix/i;
-const MALOS  = /waaw|filemoon|bysesukior|seriesplayer|savefiles|morencius/i;
+const BUENOS = /vimeus|vimeos|callistanise|vidhide|voe\.sx|streamtape|hglink/i;
+const MALOS  = /waaw|filemoon|seriesplayer|bysesukior|savefiles|morencius/i;
+
+const VIVO = /^(TV|CANAL|CANALES|LIVE|CHANNEL|ENVIVO|EN VIVO|DIRECTO|STREAM)$/i;
+
+const CATS = {};
+for (const c of ["peliculas", "series", "anime", "accion", "animacion", "aventura", "belica",
+  "biografia", "ciencia-ficcion", "clasicos", "comedia", "crimen", "deportes", "documental",
+  "drama", "familia", "fantasia", "historia", "infantil", "musical", "misterio", "romance",
+  "terror", "suspenso", "western", "noticias", "reality", "entretenimiento"]) CATS[c] = true;
 
 const GEN = {
   accion: "accion", "acción": "accion", comedia: "comedia", drama: "drama",
   terror: "terror", miedo: "terror", animacion: "animacion", "animación": "animacion",
-  anime: "anime", documental: "documental", documentales: "documentales",
+  anime: "anime", documental: "documental", documentales: "documental",
   romance: "romance", "ciencia ficcion": "ciencia-ficcion", "ciencia ficción": "ciencia-ficcion",
   thriller: "suspenso", suspenso: "suspenso", intriga: "suspenso",
   infantil: "infantil", familia: "familia", musica: "musical", "música": "musical",
-  musical: "musical", deportes: "deportes", deportivo: "deportivo",
+  musical: "musical", deportes: "deportes", deportivo: "deportes",
   guerra: "belica", belica: "belica", "bélica": "belica", western: "western",
   misterio: "misterio", fantasia: "fantasia", "fantasía": "fantasia",
   crimen: "crimen", policial: "crimen", aventura: "aventura", historia: "historia",
   biografia: "biografia", "biografía": "biografia", reality: "reality",
   clasicos: "clasicos", "clásicos": "clasicos", noticias: "noticias",
-  entretenimiento: "entretenimiento", shonen: "shonen", isekai: "isekai",
-  mecha: "mecha", escolar: "escolar"
+  entretenimiento: "entretenimiento", shonen: "anime", isekai: "anime",
+  mecha: "anime", escolar: "anime"
 };
 
-let cache = { filas: null, mapa: null, detalle: null, error: null };
+let cache = { filas: null, mapa: null, filasPorId: null, detalle: null, error: null };
 
 function enc(v) { return encodeURIComponent(String(v)); }
 function en(ctx) { return String((ctx && ctx.lang) || kino.lang || "").startsWith("en"); }
@@ -71,11 +81,11 @@ async function token() {
   return "app_version=8&pj_token=" + enc(h + "." + min);
 }
 
-async function api(ruta, extra) {
+async function api(ruta, extra, espera) {
   await kino.sleep(0);
   for (let i = 0; i < 2; i++) {
     const url = BASE + "/" + ruta + (extra ? "&" + extra : "") + "&" + (await token());
-    const r = await kino.fetch(url, { headers: HDR, timeoutMs: 12000 });
+    const r = await kino.fetch(url, { headers: HDR, timeoutMs: espera || 12000 });
     if (r.status === 403) {
       await kino.storage.set("seed", "");
       await kino.storage.set("seed_at", "0");
@@ -102,7 +112,7 @@ function generos(txt) {
   const out = [];
   for (const g of String(txt).split(/[,/|]/)) {
     const k = GEN[g.trim().toLowerCase()];
-    if (k && out.indexOf(k) < 0 && out.length < 5) out.push(k);
+    if (k && CATS[k] && out.indexOf(k) < 0 && out.length < 5) out.push(k);
   }
   return out.length ? out : undefined;
 }
@@ -110,16 +120,32 @@ function generos(txt) {
 function generoFila(cat) {
   const c = String(cat || "").toLowerCase();
   const exacto = GEN[c.trim()];
-  if (exacto) return exacto;
+  if (exacto && CATS[exacto]) return exacto;
   for (const k in GEN) {
-    if (k.length > 3 && c.indexOf(k) >= 0) return GEN[k];
+    if (k.length > 3 && c.indexOf(k) >= 0) {
+      const g = GEN[k];
+      if (CATS[g]) return g;
+    }
   }
   if (c.indexOf("serie") >= 0) return "series";
+  if (c.indexOf("anime") >= 0) return "anime";
   return "peliculas";
 }
 
+function esVivo(d) {
+  const tipo = String((d && d.tipo) || "").trim();
+  if (!VIVO.test(tipo)) return false;
+  if (Number(d && d.temporadas) > 0) return false;
+  return true;
+}
+
 function item(d) {
-  const serie = String(d.tipo || "").toUpperCase() === "SERIES";
+  if (!d || esVivo(d)) return null;
+  const tipo = String(d.tipo || "").toUpperCase();
+  if (tipo && tipo !== "SERIES" && tipo !== "PELICULAS" && tipo !== "PELICULA" && tipo !== "MOVIE") {
+    if (tipo !== "TV") return null;
+  }
+  const serie = tipo === "SERIES";
   const slug = String(d.slug || d.id || "");
   if (!slug) return null;
   const anio = String(d.fecha_estreno || d["año"] || "").slice(0, 4);
@@ -234,12 +260,8 @@ function esDirecto(url) {
   return /\.(m3u8|mp4|mkv|webm|m4v|mov)(\?|$)/i.test(url);
 }
 
-function esM3u8(url) {
-  return /\.m3u8(\?|$)/i.test(url);
-}
-
 function esHls(url) {
-  return esM3u8(url) || /\/hls\d*\//i.test(url) || /\/playlist/i.test(url) || /\/manifest/i.test(url) || /\.txt(\?|$)/i.test(url);
+  return /\.m3u8(\?|$)/i.test(url) || /\/hls\//i.test(url) || /master\.m3u8/i.test(url) || /\/playlist/i.test(url) || /\/manifest/i.test(url);
 }
 
 function mimeDe(url, dado) {
@@ -264,17 +286,6 @@ function limpiarHeaders(h) {
   return Object.keys(out).length ? out : undefined;
 }
 
-function puntosDe(r, nombre) {
-  const v = r[nombre];
-  if (typeof v === "number") return v;
-  return (v && Number(v.p)) || 0;
-}
-
-function falloDe(r, nombre) {
-  const v = r[nombre];
-  return (v && Number(v.f)) || 0;
-}
-
 async function cargarRank() {
   try {
     const s = await kino.storage.get("rank");
@@ -285,33 +296,15 @@ async function cargarRank() {
 }
 
 async function guardarRank(r) {
-  try {
-    const claves = Object.keys(r);
-    if (claves.length > 60) {
-      claves.sort((a, b) => puntosDe(r, b) - puntosDe(r, a));
-      const podado = {};
-      for (const k of claves.slice(0, 60)) podado[k] = r[k];
-      r = podado;
-    }
-    await kino.storage.set("rank", JSON.stringify(r));
-  } catch (e) {}
+  try { await kino.storage.set("rank", JSON.stringify(r)); } catch (e) {}
 }
 
 function prioridad(nombre, url) {
-  const txt = String(nombre || "") + " " + String(url || "");
   let p = 0;
-  if (esM3u8(url)) p += 4;
-  else if (esHls(url)) p += 2;
+  if (esHls(url)) p += 3;
   else if (esDirecto(url)) p += 1;
-  if (BUENOS.test(txt)) p += 2;
-  if (MALOS.test(txt)) p -= 3;
-  return p;
-}
-
-function puntajeDe(rank, nombre, url) {
-  let p = prioridad(nombre, url) + puntosDe(rank, nombre);
-  const f = falloDe(rank, nombre);
-  if (f && Date.now() - f < ESPERA_FALLO) p -= 6;
+  if (BUENOS.test(nombre)) p += 2;
+  if (MALOS.test(nombre)) p -= 3;
   return p;
 }
 
@@ -355,10 +348,7 @@ async function capturar(url) {
     buenos.push(c);
   }
   if (!buenos.length) return null;
-  const pref =
-    buenos.find((c) => esM3u8(c.url)) ||
-    buenos.find((c) => esHls(c.url)) ||
-    buenos.find((c) => esDirecto(c.url));
+  const pref = buenos.find((c) => esHls(c.url)) || buenos.find((c) => esDirecto(c.url));
   return pref || buenos[0];
 }
 
@@ -366,29 +356,37 @@ async function capturar(url) {
 
 export async function home() {
   await kino.sleep(0);
-  const j = await api("home.php?q=&pagina=1");
   const filas = [];
-  let n = 0;
-  for (const sec of (j && j.sections) || []) {
-    const items = [];
-    for (const d of sec.data || []) {
-      if (String(d.tipo || "").toUpperCase() === "TV") continue;
-      const it = item(d);
-      if (!it) continue;
-      items.push(it);
-      if (items.length >= 60) break;
+  const porCat = {};
+  let total = 1;
+  const MAX_PAG = 3;
+
+  for (let pag = 1; pag <= Math.min(total, MAX_PAG); pag++) {
+    const j = await api("home.php?q=&pagina=" + pag, null, 9000);
+    total = Math.max(1, Number(j && j.total_paginas) || 1);
+    for (const sec of (j && j.sections) || []) {
+      const cat = String(sec.categoria || "Destacados").trim() || "Destacados";
+      let fila = porCat[cat];
+      if (!fila) {
+        if (filas.length >= 20) continue;
+        fila = { id: "fila-" + filas.length + "-" + idSeguro(cat).slice(0, 28), title: cat, genre: generoFila(cat), items: [], _refs: {} };
+        porCat[cat] = fila;
+        filas.push(fila);
+      }
+      for (const d of sec.data || []) {
+        const it = item(d);
+        if (!it) continue;
+        if (fila._refs[it.ref]) continue;
+        fila._refs[it.ref] = 1;
+        fila.items.push(it);
+        if (fila.items.length >= 60) break;
+      }
     }
-    if (!items.length) continue;
-    n++;
-    filas.push({
-      id: "fila-" + n + "-" + idSeguro(sec.categoria || "x").slice(0, 30),
-      title: sec.categoria || "Fila " + n,
-      genre: generoFila(sec.categoria),
-      items
-    });
-    if (filas.length >= 20) break;
   }
-  return filas;
+
+  return filas
+    .filter((f) => f.items.length)
+    .map((f) => ({ id: f.id, title: f.title, genre: f.genre, items: f.items }));
 }
 
 export async function search({ query, cursor }) {
@@ -473,25 +471,30 @@ export async function resolve(ref) {
     });
   }
 
-  const rank = await cargarRank();
-
   const etiqueta = (s) => s.idioma ? s.nombre + " (" + s.idioma + ")" : s.nombre;
+
   const todas = [];
   for (let i = 0; i < lista.length; i++) {
-    todas.push({ i, label: etiqueta(lista[i]), ref: base + "#" + i });
+    todas.push({ label: etiqueta(lista[i]), ref: base + "#" + i });
   }
-  todas.sort((a, b) => puntajeDe(rank, lista[b.i].nombre, lista[b.i].url) - puntajeDe(rank, lista[a.i].nombre, lista[a.i].url));
+
+  const rank = await cargarRank();
+  const puntaje = (i) => prioridad(lista[i].nombre, lista[i].url) + (Number(rank[lista[i].nombre]) || 0);
+  const indices = [];
+  for (let i = 0; i < lista.length; i++) indices.push(i);
+  indices.sort((a, b) => puntaje(b) - puntaje(a));
 
   const orden = [];
   if (pedido > 0 && lista[pedido]) orden.push(pedido);
-  for (const t of todas) {
-    if (t.i === pedido) continue;
+  for (const i of indices) {
+    if (i === pedido) continue;
     if (orden.length >= 3) break;
-    orden.push(t.i);
+    orden.push(i);
   }
 
   const limite = Date.now() + 20000;
   let muerto = false;
+  let cambio = false;
 
   for (const i of orden) {
     if (muerto || Date.now() > limite) break;
@@ -518,18 +521,20 @@ export async function resolve(ref) {
     }
 
     if (stream) {
-      rank[s.nombre] = { p: Math.min(puntosDe(rank, s.nombre) + 1, 20), f: 0 };
-      await guardarRank(rank);
-      const alt = todas.filter((t) => t.i !== i).slice(0, MAX_ALT).map((t) => ({ label: t.label, ref: t.ref }));
+      rank[s.nombre] = Math.min((Number(rank[s.nombre]) || 0) + 1, 20);
+      cambio = true;
+      const alt = todas.filter((a) => a.ref !== base + "#" + i).slice(0, MAX_ALT);
       if (alt.length) stream.alternatives = alt;
       kino.log("elegido " + i + " " + String(stream.url).slice(0, 150));
+      if (cambio) await guardarRank(rank);
       return stream;
     }
 
-    rank[s.nombre] = { p: Math.max(puntosDe(rank, s.nombre) - 1, -20), f: Date.now() };
+    rank[s.nombre] = Math.max((Number(rank[s.nombre]) || 0) - 1, -20);
+    cambio = true;
   }
 
-  await guardarRank(rank);
+  if (cambio) await guardarRank(rank);
 
   throw kino.error("unavailable", "sin captura", {
     userMessage: t("No se pudo abrir el video. Prueba otro servidor.", "The video would not open. Try another server.")
@@ -646,15 +651,25 @@ function filaTexto(txt) {
   return { type: "Text", text: txt, style: "h5", canRequestFocus: true };
 }
 
-function tarjeta(it) {
+function tarjeta(it, ctx) {
   return {
     type: "ListTile",
     leading: it.poster ? { type: "Image", url: it.poster, width: 56, aspect: "2:3", alt: it.title } : undefined,
     title: it.title + (it.year ? " (" + it.year + ")" : ""),
-    subtitle: it.kind === "series" ? "Serie" : "Película",
+    subtitle: it.kind === "series" ? t("Serie", "Series", ctx) : t("Película", "Movie", ctx),
     subtitleEn: it.kind === "series" ? "Series" : "Movie",
     onTap: { event: "detalle", arg: it.id }
   };
+}
+
+function botonMas(evento, etiqueta, etiquetaEn, arg) {
+  const b = {
+    type: "ElevatedButton",
+    labelText: etiqueta, labelTextEn: etiquetaEn,
+    onPressed: { event: evento }
+  };
+  if (arg) b.onPressed.arg = arg;
+  return b;
 }
 
 async function cargarHome() {
@@ -662,12 +677,18 @@ async function cargarHome() {
   try {
     const filas = await home();
     const mapa = {};
-    for (const f of filas) for (const it of f.items) mapa[it.id] = it;
+    const filasPorId = {};
+    for (const f of filas) {
+      filasPorId[f.id] = f;
+      for (const it of f.items) mapa[it.id] = it;
+    }
     cache.filas = filas;
     cache.mapa = mapa;
+    cache.filasPorId = filasPorId;
   } catch (e) {
     cache.filas = null;
     cache.mapa = null;
+    cache.filasPorId = null;
     cache.error = (e && e.code) || "unavailable";
   }
 }
@@ -720,9 +741,14 @@ function pantallaMain(ctx, state) {
               "Movies and series in Spanish. Tap a title to open it.", ctx),
       canRequestFocus: true
     });
-    for (const f of filas.slice(0, 10)) {
+    for (const f of filas) {
       kids.push(filaTexto(f.title));
-      for (const it of f.items.slice(0, 10)) kids.push(tarjeta(it));
+      for (const it of f.items.slice(0, PREVIEW)) kids.push(tarjeta(it, ctx));
+      if (f.items.length > PREVIEW) {
+        kids.push(botonMas("verTodo",
+          t("Ver todo (" + f.items.length + ")", "See all (" + f.items.length + ")", ctx),
+          "See all (" + f.items.length + ")", f.id));
+      }
     }
   }
 
@@ -739,6 +765,36 @@ function pantallaMain(ctx, state) {
       type: "SingleChildScrollView",
       children: [{ type: "Column", padding: 16, gap: 12, children: kids }, hojaCompartir(state.share || null, ctx)]
     }
+  };
+}
+
+function pantallaLista(ctx, state) {
+  const fila = cache.filasPorId && cache.filasPorId[state.rowId];
+  const pag = Number(state.listaPag) || 0;
+
+  if (!fila) {
+    return {
+      type: "Scaffold",
+      appBar: barra(t("Lista", "List", ctx), ctx, { back: true }),
+      body: { type: "SingleChildScrollView", children: [esqueleto(), esqueleto()] }
+    };
+  }
+
+  const vistos = (pag + 1) * POR_PAGINA;
+  const kids = [{
+    type: "Text",
+    text: t(fila.items.length + " títulos", fila.items.length + " titles", ctx),
+    canRequestFocus: true
+  }];
+  for (const it of fila.items.slice(0, vistos)) kids.push(tarjeta(it, ctx));
+  if (fila.items.length > vistos) {
+    kids.push(botonMas("masLista", t("Cargar más", "Load more", ctx), "Load more"));
+  }
+
+  return {
+    type: "Scaffold",
+    appBar: barra(fila.title, ctx, { back: true }),
+    body: { type: "SingleChildScrollView", children: [{ type: "Column", padding: 16, gap: 12, children: kids }] }
   };
 }
 
@@ -775,14 +831,19 @@ function pantallaDetalle(ctx, state) {
   }
 
   if (info.eps.length) {
+    const pag = Number(state.epsPag) || 0;
+    const vistos = (pag + 1) * POR_TANDA;
     kids.push(filaTexto(t("Capítulos", "Episodes", ctx)));
-    for (const e of info.eps.slice(0, 150)) {
+    for (const e of info.eps.slice(0, vistos)) {
       kids.push({
         type: "ListTile",
         title: e.title || t("Capítulo ", "Episode ", ctx) + e.number,
         subtitle: t("Temporada ", "Season ", ctx) + e.season + " · " + t("Episodio ", "Episode ", ctx) + e.number,
         onTap: { go: { play: { ref: e.ref, kind: "episode", id: idSeguro(e.ref), title: e.title || info.titulo } } }
       });
+    }
+    if (info.eps.length > vistos) {
+      kids.push(botonMas("masEps", t("Ver más capítulos", "More episodes", ctx), "More episodes"));
     }
   }
 
@@ -802,6 +863,7 @@ export async function screen(ctx) {
   const state = c.state || {};
   const ruta = (c.route && c.route.name) || "main";
   if (ruta === "detalle") return pantallaDetalle(c, state);
+  if (ruta === "lista") return pantallaLista(c, state);
   return pantallaMain(c, state);
 }
 
@@ -815,12 +877,15 @@ export async function screenEvent(ev) {
   const ruta = (e.route && e.route.name) || "main";
 
   if (name === "open") {
+    const args = (e.route && e.route.args) || {};
     if (ruta === "detalle") {
-      const args = (e.route && e.route.args) || {};
       const ref = typeof args.ref === "string" ? args.ref : null;
       if (ref) {
         try { await cargarDetalle(ref, { title: args.title, tmdb: args.tmdb }); } catch (x) { cache.detalle = null; }
       }
+    } else if (ruta === "lista") {
+      if (!cache.filas) await cargarHome();
+      return { state: { listaPag: 0, rowId: typeof args.rowId === "string" ? args.rowId : "" } };
     } else if (!cache.filas) {
       await cargarHome();
     }
@@ -845,8 +910,17 @@ export async function screenEvent(ev) {
     } catch (x) {
       return { toast: t("No se pudo cargar el título.", "The title could not load.", e) };
     }
-    return { route: { push: "detalle", params: { ref: it.ref } } };
+    return { route: { push: "detalle", params: { ref: it.ref } }, state: { epsPag: 0 } };
   }
+
+  if (name === "verTodo" && arg) {
+    const fila = cache.filasPorId && cache.filasPorId[String(arg)];
+    if (!fila) return { toast: t("Esa lista ya no está.", "That list is gone.", e) };
+    return { route: { push: "lista", params: { rowId: fila.id } }, state: { listaPag: 0, rowId: fila.id } };
+  }
+
+  if (name === "masLista") return { state: { listaPag: (Number(state.listaPag) || 0) + 1 } };
+  if (name === "masEps") return { state: { epsPag: (Number(state.epsPag) || 0) + 1 } };
 
   if (name === "back") return { route: { pop: true } };
 
