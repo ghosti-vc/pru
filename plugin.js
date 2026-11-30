@@ -1,6 +1,8 @@
 const UA = "okhttp/4.12.0";
+const NAV_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36";
 const APPID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
 const DEVICE = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
+const SITIO = "https://shiwaimov.com/";
 const API = ["https://prop.shiwaimov.com", "https://api.shiwaimov.com", "https://check.shiwaimov.com"];
 const IMG = "https://image.tmdb.org/t/p/w500";
 const M3U8 = "application/vnd.apple.mpegurl";
@@ -10,15 +12,18 @@ const MAX_EPISODES = 5000;
 const MAX_CANDIDATES = 4;
 const MAX_EMBED_DEPTH = 3;
 const MAX_REQUESTS = 45;
+const VIDA_CRED = 1800000;
 
 let reqs = 0;
 let deadline = 0;
 let proxyOkAt = 0;
+let cred = null;
 
 function log() {
   try { kino.log(Array.prototype.slice.call(arguments).join(" ")); } catch (e) {}
 }
 
+function enc(v) { return encodeURIComponent(String(v)); }
 function en() { return String(kino.lang || "es-CO").toLowerCase().indexOf("en") === 0; }
 function pick(pair) { return en() ? pair[1] : pair[0]; }
 function tmdbLang() { return en() ? "en-US" : "es-ES"; }
@@ -86,7 +91,15 @@ function proxyFailed(body) {
 
 function canSpend() { return reqs < MAX_REQUESTS && (!deadline || Date.now() < deadline); }
 
-function apiHeaders() {
+function aCookie(c) {
+  if (!c) return "";
+  if (typeof c === "string") return c;
+  const partes = [];
+  for (const k in c) if (c[k]) partes.push(k + "=" + c[k]);
+  return partes.join("; ");
+}
+
+function apiHeaders(c) {
   const now = new Date();
   let offset = "-05:00";
   try {
@@ -94,20 +107,22 @@ function apiHeaders() {
     const abs = Math.abs(mins);
     offset = (mins < 0 ? "-" : "+") + ("0" + Math.floor(abs / 60)).slice(-2) + ":" + ("0" + (abs % 60)).slice(-2);
   } catch (e) {}
-  return {
+  const h = {
     "User-Agent": UA,
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
     "clientType": "android_mxl",
     "platformid": "android",
     "devicemodel": "android",
-    "deviceId": DEVICE,
+    "deviceId": (c && c.device) || DEVICE,
     "versionCode": "80",
     "rnVersion": "2.13.0",
     "lang": en() ? "en" : "es",
-    "timezone": "GMT" + offset,
-    "token": ""
+    "timezone": "GMT" + offset
   };
+  if (c && c.token) h.token = c.token;
+  if (c && c.cookies) h.Cookie = c.cookies;
+  return h;
 }
 
 async function bodyOf(r) {
@@ -156,6 +171,61 @@ function hayNavegador() {
   return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
 }
 
+/* ---------- credenciales de la web ---------- */
+
+async function credenciales() {
+  const crudo = await kino.storage.get("cred");
+  if (!crudo) return null;
+  try {
+    const c = JSON.parse(crudo);
+    if (c && Date.now() - Number(c.t) < VIDA_CRED && (c.cookies || c.token)) return c;
+  } catch (e) {}
+  return null;
+}
+
+async function renovarCredenciales() {
+  if (!hayNavegador()) return null;
+  try {
+    const r = await kino.browser.page(SITIO, {
+      headers: { "User-Agent": NAV_UA, Accept: "text/html,application/xhtml+xml" },
+      waitFor: true,
+      timeoutMs: 22000,
+      collect: {
+        cookies: ["cf_clearance", "__cf_bm"],
+        localStorage: ["token", "access_token", "auth_token", "appToken", "appid", "deviceId"]
+      }
+    });
+    const cookies = aCookie(r && r.cookies);
+    const ls = (r && r.localStorage) || {};
+    const token = String(ls.token || ls.access_token || ls.auth_token || ls.appToken || "");
+    if (!cookies && !token) {
+      log("sin credenciales, pagina " + ((r && r.html) ? String(r.html).length + " bytes" : "vacia"));
+      return null;
+    }
+    const c = {
+      t: Date.now(),
+      cookies: cookies,
+      token: token,
+      appid: String(ls.appid || ""),
+      device: String(ls.deviceId || "")
+    };
+    await kino.storage.set("cred", JSON.stringify(c));
+    log("credenciales cookie=" + (cookies ? "si" : "no") + " token=" + (token ? "si" : "no"));
+    return c;
+  } catch (e) {
+    log("renovar falla " + ((e && e.code) || e));
+    return null;
+  }
+}
+
+async function asegurarCred() {
+  if (cred) return cred;
+  cred = await credenciales();
+  if (cred) return cred;
+  cred = await renovarCredenciales();
+  return cred;
+}
+
 async function pingProxy(base) {
   if (!base) return false;
   if (proxyOkAt && Date.now() - proxyOkAt < 45000) return true;
@@ -195,7 +265,11 @@ async function getText(url, headers) {
 
 async function porNavegador(url) {
   reqs++;
-  const p = await kino.browser.page(url, { timeoutMs: 14000, waitFor: /"servers"|"error"|"message"/ });
+  const p = await kino.browser.page(url, {
+    headers: { "User-Agent": NAV_UA, Accept: "application/json, text/plain, */*", Referer: SITIO },
+    waitFor: true,
+    timeoutMs: 14000
+  });
   const html = String((p && p.html) || "");
   const data = jsonFromPage(html);
   if (data) return data;
@@ -205,29 +279,42 @@ async function porNavegador(url) {
 
 async function mxlJson(path) {
   await null;
+  const c = await asegurarCred();
+  const appid = (c && c.appid) || APPID;
   const sep = path.indexOf("?") === -1 ? "?" : "&";
-  const full = path + sep + "appid=" + APPID;
+  const full = path + sep + "appid=" + appid;
   const base = proxyBase();
   let last = "";
+  let renovado = false;
 
-  if (hayNavegador() && canSpend()) {
+  for (let i = 0; i < API.length && canSpend(); i++) {
+    reqs++;
     try {
-      const r = await porNavegador(API[0] + full);
-      if (r && typeof r === "object") { log("navegador ok", path); return r; }
-      last = String(r);
-      log("navegador sin paso", path, last);
+      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(c), timeoutMs: 8000 });
+      const text = await bodyOf(r);
+      if (blocked(text)) { last = "bloqueado"; continue; }
+      if (r.status === 403) {
+        last = "http 403";
+        if (!renovado) {
+          renovado = true;
+          cred = await renovarCredenciales();
+        }
+        continue;
+      }
+      if (!r.ok) { last = "http " + r.status; continue; }
+      const data = jsonFromText(text);
+      if (data) return data;
+      last = "json";
     } catch (e) {
-      last = (e && e.code) || "navegador";
-      log("navegador error", path, last);
+      last = (e && e.code) || "red";
     }
-    deadline = Date.now() + 6000;
   }
 
   if (base && canSpend() && (await pingProxy(base))) {
     for (let i = 0; i < API.length && canSpend(); i++) {
       reqs++;
       try {
-        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 8000 });
+        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(c), timeoutMs: 8000 });
         const text = await bodyOf(r);
         if (proxyFailed(text)) { last = "proxy"; continue; }
         if (blocked(text)) { last = "bloqueado"; continue; }
@@ -241,18 +328,15 @@ async function mxlJson(path) {
     }
   }
 
-  for (let i = 0; i < API.length && canSpend(); i++) {
-    reqs++;
+  if (hayNavegador() && canSpend()) {
     try {
-      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 8000 });
-      const text = await bodyOf(r);
-      if (blocked(text)) { last = "bloqueado"; continue; }
-      if (!r.ok) { last = "http " + r.status; continue; }
-      const data = jsonFromText(text);
-      if (data) return data;
-      last = "json";
+      const r = await porNavegador(API[0] + full);
+      if (r && typeof r === "object") { log("navegador ok", path); return r; }
+      last = String(r);
+      log("navegador sin paso", path, last);
     } catch (e) {
-      last = (e && e.code) || "red";
+      last = (e && e.code) || "navegador";
+      log("navegador error", path, last);
     }
   }
 
@@ -298,16 +382,18 @@ export async function settingsStatus() {
   proxyOkAt = 0;
   const base = proxyBase();
   const nav = hayNavegador() ? "navegador disponible" : "sin navegador";
-  if (!base) return { estado: "Sin proxy: " + nav };
-  if (await pingProxy(base)) return { estado: "Proxy conectado en " + base };
-  return { estado: "El proxy no responde en " + base };
+  const c = await credenciales();
+  const credTxt = c ? ("credenciales " + (c.token ? "token si " : "") + (c.cookies ? "cookie si" : "")) : "sin credenciales";
+  if (!base) return { estado: "Sin proxy: " + nav + ", " + credTxt };
+  if (await pingProxy(base)) return { estado: "Proxy conectado en " + base + ", " + credTxt };
+  return { estado: "El proxy no responde en " + base + ", " + credTxt };
 }
 
-export async function search(query) {
+export async function search(arg) {
   await null;
   reqs = 0;
   deadline = Date.now() + 12000;
-  const q = String((query && query.q) || "").trim();
+  const q = String((arg && (arg.query || arg.q)) || arg || "").trim();
   if (!q) return [];
   let data;
   try {
@@ -515,10 +601,10 @@ export async function resolve(ref) {
 
   let path;
   if (kind === "mv") {
-    path = "/api/v1/movie/" + encodeURIComponent(id) + "/servers";
+    path = "/api/v1/movie/" + enc(id) + "/servers";
   } else {
-    path = "/api/v1/tv/" + encodeURIComponent(id) + "/season/" + encodeURIComponent(sn) +
-      "/episode/" + encodeURIComponent(ep) + "/servers";
+    path = "/api/v1/tv/" + enc(id) + "/season/" + enc(sn) +
+      "/episode/" + enc(ep) + "/servers";
   }
 
   const data = await mxlJson(path);
