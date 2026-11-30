@@ -1,11 +1,3 @@
-// PelisMXL — plugin de Kino.
-// Catálogo por kino.tmdb (sin clave en el código). Enlaces por la API de MXL.
-// La API de MXL está detrás de un WAF de Cloudflare que solo deja pasar al
-// cliente de la app original: se imitan sus cabeceras y, si aun así bloquea,
-// se pasa por el proxy OkHttp de Termux (formato /proxy/{dominio}/{ruta}).
-// Kino no admite 127.0.0.1 ni en hosts ni en un ajuste url, así que el proxy
-// se escribe con la IP de la red local del teléfono.
-
 const UA = "okhttp/4.12.0";
 const APPID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
 const DEVICE = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
@@ -17,12 +9,14 @@ const MAX_SEASONS = 25;
 const MAX_EPISODES = 5000;
 const MAX_CANDIDATES = 4;
 const MAX_EMBED_DEPTH = 3;
-const MAX_REQUESTS = 52;
+const MAX_REQUESTS = 45;
 
 let reqs = 0;
+let deadline = 0;
+let proxyOkAt = 0;
 
 function log() {
-  try { kino.log.apply(null, arguments); } catch (e) {}
+  try { kino.log(Array.prototype.slice.call(arguments).join(" ")); } catch (e) {}
 }
 
 function en() { return String(kino.lang || "es-CO").toLowerCase().indexOf("en") === 0; }
@@ -42,7 +36,6 @@ const MSG = {
          "Could not load the catalog. Check your connection."]
 };
 
-// Ids de género de TMDB a los géneros de Kino.
 const GENRES = {
   28: "accion", 12: "aventura", 16: "animacion", 35: "comedia", 80: "crimen",
   99: "documental", 18: "drama", 10751: "infantil", 14: "fantasia",
@@ -70,8 +63,6 @@ function cleanUrl(u) {
     .replace(/^["'<]+|["'>]+$/g, "");
 }
 
-// Los JSON de MXL llegan con \/ y \u0026: se desescapa el cuerpo antes de
-// buscar enlaces, si no el patrón nunca coincide.
 function unescapeText(t) {
   return String(t || "")
     .replace(/\\\//g, "/")
@@ -91,9 +82,8 @@ function proxyFailed(body) {
   return /"(upstream_error|proxy_error|proxy_timeout)"/.test(String(body || "").slice(0, 300));
 }
 
-function canSpend() { return reqs < MAX_REQUESTS; }
+function canSpend() { return reqs < MAX_REQUESTS && (!deadline || Date.now() < deadline); }
 
-// Cabeceras calcadas del cliente de la app original.
 function apiHeaders() {
   const now = new Date();
   let offset = "-05:00";
@@ -134,95 +124,79 @@ function viaProxy(base, url) {
   return base + "/proxy/" + String(url).replace(/^https?:\/\//, "");
 }
 
-// La dirección del proxy vive en un ajuste url: es un servidor que escribe la
-// persona, así que Kino permite http y cualquier ruta de esa máquina.
 function proxyBase() {
   try { return normBase(kino.config.get("proxy")); } catch (e) { return ""; }
 }
 
 async function pingProxy(base) {
-  if (!base || !canSpend()) return false;
+  if (!base) return false;
+  if (proxyOkAt && Date.now() - proxyOkAt < 45000) return true;
   reqs++;
   try {
-    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA }, timeoutMs: 6000 });
+    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA }, timeoutMs: 2500 });
     if (!r.ok) return false;
     const text = await bodyOf(r);
-    return /"status"\s*:\s*"ok"/.test(text);
+    if (!/"status"\s*:\s*"ok"/.test(text)) return false;
+    proxyOkAt = Date.now();
+    return true;
   } catch (e) {
     return false;
   }
 }
 
-// Pide un texto: primero por el proxy, después directo.
 async function getText(url, headers) {
   const h = headers || {};
-  const base = proxyBase();
-  if (base && canSpend()) {
+  if (canSpend()) {
     reqs++;
     try {
-      const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 10000 });
+      const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
       const text = await bodyOf(r);
-      if (r.ok && text && !proxyFailed(text)) return text;
+      if (r.ok && text && !blocked(text)) return text;
     } catch (e) {}
   }
-  if (!canSpend()) return "";
+  const base = proxyBase();
+  if (!base || !canSpend()) return "";
   reqs++;
-  const r = await kino.fetch(url, { headers: h, timeoutMs: 10000 });
-  return bodyOf(r);
+  try {
+    const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
+    const text = await bodyOf(r);
+    if (r.ok && text && !proxyFailed(text)) return text;
+  } catch (e) {}
+  return "";
 }
 
-// Una ruta de la API de MXL, probando los tres hosts del servicio.
 async function mxlJson(path) {
+  await null;
+  const base = proxyBase();
+  if (!base) throw kino.error("auth_required", "sin proxy", { userMessage: pick(MSG.noproxy) });
+  if (!(await pingProxy(base))) {
+    log("proxy sin respuesta", base);
+    throw kino.error("unavailable", "proxy caido", { userMessage: pick(MSG.proxy) });
+  }
+
   const sep = path.indexOf("?") === -1 ? "?" : "&";
   const full = path + sep + "appid=" + APPID;
-  const base = proxyBase();
   let last = "";
-  let proxyOk = false;
 
   for (let i = 0; i < API.length && canSpend(); i++) {
-    if (base && canSpend()) {
-      reqs++;
-      try {
-        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 10000 });
-        const text = await bodyOf(r);
-        if (proxyFailed(text)) {
-          last = "proxy";
-        } else if (!r.ok) {
-          last = "proxy http " + r.status;
-        } else if (blocked(text)) {
-          last = "bloqueado";
-        } else {
-          proxyOk = true;
-          try {
-            const data = JSON.parse(text);
-            if (data) return data;
-            last = "vacío";
-          } catch (e) { last = "json"; }
-        }
-      } catch (e) {
-        last = "proxy";
-      }
-    }
-    if (!canSpend()) break;
     reqs++;
     try {
-      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 10000 });
+      const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 9000 });
       const text = await bodyOf(r);
-      if (blocked(text)) { last = "bloqueado"; continue; }
+      if (proxyFailed(text)) { last = "proxy"; continue; }
       if (!r.ok) { last = "http " + r.status; continue; }
+      if (blocked(text)) { last = "bloqueado"; continue; }
       try {
         const data = JSON.parse(text);
         if (data) return data;
-        last = "vacío";
+        last = "vacio";
       } catch (e) { last = "json"; }
     } catch (e) {
-      last = (e && e.code) || "red";
+      last = (e && e.code) || "proxy";
     }
   }
 
-  log("mxl sin respuesta", path, last, "proxy", base ? "sí" : "no", "peticiones", reqs);
-  if (!base) throw kino.error("auth_required", "mxl sin proxy");
-  if (last === "proxy" || !proxyOk) throw kino.error("unavailable", "mxl proxy", { userMessage: pick(MSG.proxy) });
+  log("mxl sin respuesta", path, last, "peticiones", reqs);
   throw kino.error("unavailable", "mxl " + last, { userMessage: pick(MSG.down) });
 }
 
@@ -234,11 +208,10 @@ async function tmdb(path, params) {
 }
 
 function toItem(r, kind) {
-  const title = String(r.title || r.name || "Sin título").slice(0, 200);
+  const title = String(r.title || r.name || "Sin titulo").slice(0, 200);
   const year = String(r.release_date || r.first_air_date || "").slice(0, 4);
   const series = kind === "series";
   const item = {
-    // El id no admite ":", así que va sin él; el ref sí lo lleva.
     id: (series ? "tv" : "mv") + r.id,
     ref: (series ? "tv:" : "mv:") + r.id,
     title: title,
@@ -256,19 +229,21 @@ function toItem(r, kind) {
   return item;
 }
 
-// ---------------------------------------------------------- estado del ajuste
-
 export async function settingsStatus() {
-  const base = proxyBase();
-  if (!base) return { estado: "Escribe la dirección del proxy en la configuración." };
+  await null;
   reqs = 0;
+  deadline = Date.now() + 6000;
+  proxyOkAt = 0;
+  const base = proxyBase();
+  if (!base) return { estado: "Escribe la direccion del proxy en la configuracion." };
   if (await pingProxy(base)) return { estado: "Proxy conectado en " + base };
   return { estado: "El proxy no responde en " + base };
 }
 
-// ---------------------------------------------------------------- búsqueda
-
 export async function search(query) {
+  await null;
+  reqs = 0;
+  deadline = Date.now() + 12000;
   const q = String((query && query.q) || "").trim();
   if (!q) return [];
   let data;
@@ -287,17 +262,18 @@ export async function search(query) {
   return out;
 }
 
-// -------------------------------------------------------------------- Home
-
 const ROWS = [
-  { id: "trending", path: "/trending/all/week", genre: null, title: ["Tendencias", "Trending"] },
-  { id: "movies", path: "/movie/popular", genre: "peliculas", title: ["Películas populares", "Popular movies"] },
+  { id: "trending", path: "/trending/all/week", genre: "peliculas", title: ["Tendencias", "Trending"] },
+  { id: "movies", path: "/movie/popular", genre: "peliculas", title: ["Peliculas populares", "Popular movies"] },
   { id: "series", path: "/tv/popular", genre: "series", title: ["Series populares", "Popular series"] },
   { id: "top", path: "/movie/top_rated", genre: "peliculas", title: ["Mejor calificadas", "Top rated"] },
   { id: "airing", path: "/tv/on_the_air", genre: "series", title: ["Series al aire", "On the air"] }
 ];
 
 export async function home() {
+  await null;
+  reqs = 0;
+  deadline = Date.now() + 12000;
   const out = [];
   for (let i = 0; i < ROWS.length; i++) {
     const row = ROWS[i];
@@ -316,21 +292,19 @@ export async function home() {
         if (kind) items.push(toItem(r, kind));
       }
       if (!items.length) continue;
-      const node = { id: row.id, title: pick(row.title), items: items };
-      if (row.genre) node.genre = row.genre;
-      out.push(node);
+      out.push({ id: row.id, title: pick(row.title), genre: row.genre, items: items });
     } catch (e) {
       log("fila", row.id, (e && e.message) || e);
     }
   }
-  if (!out.length) throw kino.error("unavailable", "home vacía", { userMessage: pick(MSG.tmdb) });
+  if (!out.length) throw kino.error("unavailable", "home vacia", { userMessage: pick(MSG.tmdb) });
   return out;
 }
 
-// --------------------------------------------------------------- episodios
-
 export async function episodes(ref) {
   await null;
+  reqs = 0;
+  deadline = Date.now() + 12000;
   const parts = String(ref || "").split(":");
   const id = Number(parts[1]);
   if (!id) throw kino.error("not_found", "ref de serie");
@@ -380,8 +354,6 @@ export async function episodes(ref) {
   };
 }
 
-// ---------------------------------------------------------------- resolver
-
 async function validateM3u8(url, referer) {
   try {
     const h = { "User-Agent": UA, "Accept": "*/*", "Range": "bytes=0-2048" };
@@ -408,8 +380,6 @@ function urlsIn(text, ext) {
 function m3u8In(text) { return urlsIn(text, "m3u8"); }
 function mp4In(text) { return urlsIn(text, "mp4"); }
 
-// Un servidor de MXL: manifiesto directo, archivo directo o página intermedia
-// con el enlace dentro.
 async function playable(url, depth) {
   const d = depth || 0;
   const u = cleanUrl(url);
@@ -422,12 +392,7 @@ async function playable(url, depth) {
   const m = /^https?:\/\/[^/]+/.exec(u);
   if (m) origin = m[0];
 
-  let text = "";
-  try {
-    text = await getText(u, { "User-Agent": UA, "Referer": origin + "/", "Origin": origin, "Accept": "*/*" });
-  } catch (e) {
-    return null;
-  }
+  const text = await getText(u, { "User-Agent": UA, "Referer": origin + "/", "Origin": origin, "Accept": "*/*" });
   if (!text) return null;
   if (blocked(text)) return null;
 
@@ -465,14 +430,16 @@ function lazyRef(kind, id, sn, ep, index) {
 export async function resolve(ref) {
   await null;
   reqs = 0;
+  deadline = Date.now() + 15000;
   const parts = String(ref || "").split(":");
   const kind = parts[0];
 
-  // Una serie sin temporada ni episodio se resuelve por su primer capítulo.
   if (kind === "tv") {
     const data = await episodes(ref);
     const first = data && data.episodes && data.episodes[0];
     if (!first) throw kino.error("not_found", "serie sin episodios", { userMessage: pick(MSG.empty) });
+    reqs = 0;
+    deadline = Date.now() + 15000;
     return resolve(first.ref);
   }
 
