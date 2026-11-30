@@ -108,6 +108,7 @@ function apiHeaders(c) {
     const abs = Math.abs(mins);
     offset = (mins < 0 ? "-" : "+") + ("0" + Math.floor(abs / 60)).slice(-2) + ":" + ("0" + (abs % 60)).slice(-2);
   } catch (e) {}
+  const appid = (c && c.appid) || APPID;
   const h = {
     "User-Agent": UA,
     "Accept": "application/json, text/plain, */*",
@@ -116,10 +117,13 @@ function apiHeaders(c) {
     "platformid": "android",
     "devicemodel": "android",
     "deviceId": (c && c.device) || DEVICE,
+    "appid": appid,
     "versionCode": "80",
     "rnVersion": "2.13.0",
     "lang": en() ? "en" : "es",
-    "timezone": "GMT" + offset
+    "timezone": "GMT" + offset,
+    "Referer": SITIO,
+    "Origin": "https://shiwaimov.com"
   };
   if (c && c.token) h.token = c.token;
   if (c && c.cookies) h.Cookie = c.cookies;
@@ -186,9 +190,8 @@ function armar(host, prefijo, resto, conAppid, c) {
   return host + prefijo + resto + (conAppid ? ("?appid=" + appid) : "");
 }
 
-function candidatas(path, c) {
-  const resto = restoDe(path);
-  const combos = [
+function combos() {
+  return [
     { h: API[0], p: "/api/v1", a: true },
     { h: API[0], p: "/api/v1", a: false },
     { h: API[1], p: "/api/v1", a: false },
@@ -197,6 +200,10 @@ function candidatas(path, c) {
     { h: "https://shiwaimov.com", p: "/api/v1", a: true },
     { h: API[2], p: "/api/v1", a: false }
   ];
+}
+
+function candidatas(path, c) {
+  const resto = restoDe(path);
   const out = [];
   const vistos = {};
   if (rutaMem && rutaMem.h) {
@@ -204,7 +211,7 @@ function candidatas(path, c) {
     vistos[u] = true;
     out.push({ host: rutaMem.h, prefijo: rutaMem.p, appid: rutaMem.a, url: u });
   }
-  for (const k of combos) {
+  for (const k of combos()) {
     const u = armar(k.h, k.p, resto, k.a, c);
     if (vistos[u]) continue;
     vistos[u] = true;
@@ -220,36 +227,41 @@ async function guardarRuta(r) {
 
 async function sondear() {
   const resto = "/movie/1726/servers";
-  const pruebas = [
-    { h: API[0], p: "/api/v1", a: true },
-    { h: API[0], p: "/api/v1", a: false },
-    { h: API[1], p: "/api/v1", a: false },
-    { h: "https://shiwaimov.com", p: "/api/v1", a: false },
-    { h: API[0], p: "/api", a: false },
-    { h: "https://shiwaimov.com", p: "/api/v1", a: true },
-    { h: API[2], p: "/api/v1", a: false }
-  ];
   const c = await asegurarCred();
+  const base = proxyBase();
   const salida = [];
-  for (const t of pruebas) {
-    if (!canSpend()) { salida.push("tiempo"); break; }
+
+  const probar = async (t, porProxy) => {
+    if (!canSpend()) { salida.push("tiempo"); return false; }
     reqs++;
     let code = "red";
     let texto = "";
     try {
-      const r = await kino.fetch(armar(t.h, t.p, resto, t.a, c), { headers: apiHeaders(c), timeoutMs: 5000 });
+      const destino = porProxy ? viaProxy(base, armar(t.h, t.p, resto, t.a, c)) : armar(t.h, t.p, resto, t.a, c);
+      const r = await kino.fetch(destino, { headers: apiHeaders(c), timeoutMs: 5000 });
       code = String(r.status);
       texto = await bodyOf(r);
     } catch (e) {
       code = (e && e.code) || "red";
     }
     const marca = blocked(texto) ? " bloq" : (/^\s*\{/.test(texto) ? " json" : "");
-    salida.push(t.h.replace(/^https:\/\//, "").slice(0, 14) + t.p + (t.a ? "+a" : "") + "=" + code + marca);
+    salida.push((porProxy ? "P:" : "") + t.h.replace(/^https:\/\//, "").slice(0, 12) + t.p + (t.a ? "+a" : "") + "=" + code + marca);
     if (/^\s*\{/.test(texto) && !blocked(texto)) {
       await guardarRuta({ h: t.h, p: t.p, a: t.a });
       salida.push("ELEGIDA");
-      break;
+      return true;
     }
+    return false;
+  };
+
+  if (base && (await pingProxy(base))) {
+    const tres = combos().slice(0, 3);
+    for (const t of tres) {
+      if (await probar(t, true)) return salida.join(" | ");
+    }
+  }
+  for (const t of combos()) {
+    if (await probar(t, false)) return salida.join(" | ");
   }
   return salida.join(" | ");
 }
@@ -272,7 +284,7 @@ async function renovarCredenciales() {
     const r = await kino.browser.page(SITIO, {
       headers: { "User-Agent": NAV_UA, Accept: "text/html,application/xhtml+xml" },
       waitFor: true,
-      timeoutMs: 22000,
+      timeoutMs: 20000,
       collect: {
         cookies: ["cf_clearance", "__cf_bm"],
         localStorage: ["token", "access_token", "auth_token", "appToken", "appid", "deviceId"]
@@ -327,21 +339,21 @@ async function pingProxy(base) {
 
 async function getText(url, headers) {
   const h = headers || {};
-  if (canSpend()) {
+  const base = proxyBase();
+  if (base && canSpend() && (await pingProxy(base))) {
     reqs++;
     try {
-      const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
+      const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
       const text = await bodyOf(r);
-      if (r.ok && text && !blocked(text)) return text;
+      if (r.ok && text && !proxyFailed(text) && !blocked(text)) return text;
     } catch (e) {}
   }
-  const base = proxyBase();
-  if (!base || !canSpend()) return "";
+  if (!canSpend()) return "";
   reqs++;
   try {
-    const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
+    const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
     const text = await bodyOf(r);
-    if (r.ok && text && !proxyFailed(text) && !blocked(text)) return text;
+    if (r.ok && text && !blocked(text)) return text;
   } catch (e) {}
   return "";
 }
@@ -373,7 +385,28 @@ async function mxlJson(path) {
   const base = proxyBase();
   let last = "";
 
-  for (let i = 0; i < lista.length && i < 6 && canSpend(); i++) {
+  if (base && canSpend() && (await pingProxy(base))) {
+    for (let i = 0; i < lista.length && i < 3 && canSpend(); i++) {
+      reqs++;
+      try {
+        const r = await kino.fetch(viaProxy(base, lista[i].url), { headers: apiHeaders(c), timeoutMs: 8000 });
+        const text = await bodyOf(r);
+        if (proxyFailed(text)) { last = "proxy"; continue; }
+        if (blocked(text)) { last = "bloqueado"; continue; }
+        if (!r.ok) { last = "http " + r.status; continue; }
+        const data = jsonFromText(text);
+        if (data) {
+          await guardarRuta({ h: lista[i].host, p: lista[i].prefijo, a: lista[i].appid });
+          return data;
+        }
+        last = "json";
+      } catch (e) {
+        last = (e && e.code) || "proxy";
+      }
+    }
+  }
+
+  for (let i = 0; i < lista.length && i < 4 && canSpend(); i++) {
     reqs++;
     try {
       const r = await kino.fetch(lista[i].url, { headers: apiHeaders(c), timeoutMs: 6000 });
@@ -388,24 +421,6 @@ async function mxlJson(path) {
       last = "json";
     } catch (e) {
       last = (e && e.code) || "red";
-    }
-  }
-
-  if (base && canSpend() && (await pingProxy(base))) {
-    for (let i = 0; i < lista.length && i < 3 && canSpend(); i++) {
-      reqs++;
-      try {
-        const r = await kino.fetch(viaProxy(base, lista[i].url), { headers: apiHeaders(c), timeoutMs: 8000 });
-        const text = await bodyOf(r);
-        if (proxyFailed(text)) { last = "proxy"; continue; }
-        if (blocked(text)) { last = "bloqueado"; continue; }
-        if (!r.ok) { last = "http " + r.status; continue; }
-        const data = jsonFromText(text);
-        if (data) return data;
-        last = "json";
-      } catch (e) {
-        last = (e && e.code) || "proxy";
-      }
     }
   }
 
@@ -459,7 +474,7 @@ function toItem(r, kind) {
 export async function settingsStatus() {
   await null;
   reqs = 0;
-  deadline = Date.now() + 22000;
+  deadline = Date.now() + 24000;
   proxyOkAt = 0;
   cred = null;
 
