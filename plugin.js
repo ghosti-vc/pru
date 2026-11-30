@@ -9,6 +9,7 @@ const CERT = "9381e4d77c1d42a3d02472331249bed8e76a8df6af7082214ea8fcfc30aa653d";
 const APARATO = "t0k0f1x0.d1m1r1.g1.j1";
 const APP_VERSION = "80";
 const PAIS = "CO";
+const LARGO_FIRMA = 10;
 const MAX_SERVERS = 4;
 const MAX_SEASONS = 25;
 const MAX_EPISODES = 5000;
@@ -100,7 +101,7 @@ function llaveCruda() {
 
 async function nuevoId() {
   const h = await kino.crypto.hash("sha256", String(Date.now()) + ":" + String(Math.random()) + ":" + String(reqs));
-  return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20, 32);
+  return h.slice(0, 8);
 }
 
 function apiHeaders(c) {
@@ -121,7 +122,7 @@ function apiHeaders(c) {
     "rnVersion": "2.13.0",
     "lang": en() ? "en" : "es",
     "timezone": "GMT" + offset,
-    "X-Llave": (c && c.forma) ? c.forma : llaveCruda(),
+    "X-Llave": llaveCruda(),
     "X-Aparato": (c && c.device) || "",
     "X-App-Version": APP_VERSION,
     "Referer": SITIO,
@@ -197,13 +198,24 @@ async function registrar() {
     throw kino.error("unavailable", "sin hmac", { userMessage: "Actualiza Kino para conectar con MXL." });
   }
   const id = await nuevoId();
-  const firma = await kino.crypto.hmac("sha256", llaveCruda(), id + APARATO + CERT);
-  const ruta = "/registrar?id=" + enc(id) + "&fs=" + firma + "&v=" + APP_VERSION +
-    "&red=wifi&m=" + enc(APARATO) + "&pa=" + PAIS;
+  const mensaje = id + APARATO + CERT;
+  const claves = [
+    { n: "latin1", k: llaveCruda() },
+    { n: "hex", k: LLAVE_HEX },
+    { n: "b64", k: btoa(llaveCruda()) }
+  ];
 
-  const formas = [llaveCruda(), LLAVE_HEX, btoa(llaveCruda())];
-  for (let i = 0; i < formas.length; i++) {
-    const c = { t: Date.now(), device: id, forma: formas[i], credencial: "" };
+  for (const cl of claves) {
+    let firma = "";
+    try {
+      firma = String(await kino.crypto.hmac("sha256", cl.k, mensaje)).slice(0, LARGO_FIRMA);
+    } catch (e) {
+      log("hmac falla " + ((e && e.code) || e));
+      continue;
+    }
+    const c = { t: Date.now(), device: id, credencial: "" };
+    const ruta = "/registrar?id=" + enc(id) + "&fs=" + firma + "&v=" + Date.now() +
+      "&red=wifi&m=" + enc(APARATO) + "&pa=" + PAIS;
     let r = null;
     try {
       r = await kino.fetch(BASE + ruta, { headers: apiHeaders(c), timeoutMs: 9000 });
@@ -212,9 +224,8 @@ async function registrar() {
       continue;
     }
     const texto = await bodyOf(r);
-    log("registrar forma " + i + " -> " + r.status + " " + String(texto).slice(0, 120));
-    if (blocked(texto)) continue;
-    if (!r.ok) continue;
+    log("registrar " + cl.n + " -> " + r.status + " " + String(texto).slice(0, 140));
+    if (!r.ok || blocked(texto)) continue;
     const d = jsonFromText(texto);
     const credencial = String((d && (d.credencial || d.token || d.cred)) || "");
     if (!credencial) continue;
@@ -466,17 +477,6 @@ export async function episodes(ref) {
   };
 }
 
-async function validateM3u8(url, referer) {
-  try {
-    const h = { "User-Agent": UA, "Accept": "*/*", "Range": "bytes=0-2048" };
-    if (referer) h.Referer = referer;
-    const text = await getText(url, h);
-    return text.indexOf("#EXTM3U") !== -1;
-  } catch (e) {
-    return false;
-  }
-}
-
 async function getText(url, headers) {
   const h = headers || {};
   const base = proxyBase();
@@ -496,6 +496,17 @@ async function getText(url, headers) {
     if (r.ok && text && !blocked(text)) return text;
   } catch (e) {}
   return "";
+}
+
+async function validateM3u8(url, referer) {
+  try {
+    const h = { "User-Agent": UA, "Accept": "*/*", "Range": "bytes=0-2048" };
+    if (referer) h.Referer = referer;
+    const text = await getText(url, h);
+    return text.indexOf("#EXTM3U") !== -1;
+  } catch (e) {
+    return false;
+  }
 }
 
 function urlsIn(text, ext) {
