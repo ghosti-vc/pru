@@ -1,16 +1,21 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.4.8",
-  "apiVersion": 13,
+  "version": "0.5.0",
+  "apiVersion": 9,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
   "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL.",
   "color": "#1E88E5",
   "homepage": "https://github.com/ghosti-vc/pelismxl",
-  "categories": ["movies", "series"],
-  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com", "shiwaimov.com", "image.tmdb.org"],
+  "hosts": [
+    "prop.shiwaimov.com",
+    "api.shiwaimov.com",
+    "check.shiwaimov.com",
+    "shiwaimov.com",
+    "image.tmdb.org"
+  ],
   "browser": "pages",
   "fetchHosts": "any",
   "streamHosts": "any",
@@ -27,8 +32,8 @@
     {
       "key": "estado",
       "type": "status",
-      "label": "Estado del proxy",
-      "labelEn": "Proxy status"
+      "label": "Estado de la conexión",
+      "labelEn": "Connection status"
     }
   ]
 }
