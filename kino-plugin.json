@@ -1,7 +1,7 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.6.1",
+  "version": "0.7.1",
   "apiVersion": 13,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -17,14 +17,6 @@
   "streamHosts": "any",
   "capabilities": ["search", "home", "episodes", "resolve"],
   "settings": [
-    {
-      "key": "proxy",
-      "type": "url",
-      "label": "Dirección del proxy",
-      "labelEn": "Proxy address",
-      "hint": "http://192.168.1.67:9223",
-      "hintEn": "http://192.168.1.67:9223"
-    },
     {
       "key": "estado",
       "type": "status",
