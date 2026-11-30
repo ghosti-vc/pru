@@ -11,21 +11,18 @@ const APP_VERSION = "80";
 const PAIS = "CO";
 const LARGO_FIRMA = 10;
 const VIDA_CRED = 1500000;
+const VIDA_COOKIE = 1200000;
 const MAX_SERVERS = 4;
 const MAX_SEASONS = 25;
 const MAX_EPISODES = 5000;
 const MAX_CANDIDATES = 4;
 const MAX_EMBED_DEPTH = 3;
 const MAX_REQUESTS = 45;
-const BROWSER_MS = 12000;
 const CACHE_MS = 300000;
-const BROWSER_COOLDOWN_MS = 600000;
 const PROPS = ["init-encript.properties", "application-encript.properties"];
 
 let reqs = 0;
 let deadline = 0;
-let proxyOkAt = 0;
-let browserDownUntil = 0;
 let cred = null;
 
 function log() {
@@ -90,13 +87,7 @@ function blocked(body) {
     .test(String(body || "").slice(0, 1500));
 }
 
-function proxyFailed(body) {
-  return /"(upstream_error|proxy_error|proxy_timeout)"/.test(String(body || "").slice(0, 300));
-}
-
 function canSpend() { return reqs < MAX_REQUESTS && (!deadline || Date.now() < deadline); }
-
-/* ---------- formas de la llave ---------- */
 
 function bytesLlave() {
   const b = [];
@@ -164,6 +155,14 @@ async function nuevoId() {
   return h.slice(0, 8);
 }
 
+function aCookie(c) {
+  if (!c) return "";
+  if (typeof c === "string") return c;
+  const partes = [];
+  for (const k in c) if (c[k]) partes.push(k + "=" + c[k]);
+  return partes.join("; ");
+}
+
 function apiHeaders(c) {
   let offset = "-05:00";
   try {
@@ -171,8 +170,9 @@ function apiHeaders(c) {
     const abs = Math.abs(mins);
     offset = (mins < 0 ? "-" : "+") + ("0" + Math.floor(abs / 60)).slice(-2) + ":" + ("0" + (abs % 60)).slice(-2);
   } catch (e) {}
+  const conCookie = !!(c && c.cookies);
   const h = {
-    "User-Agent": UA,
+    "User-Agent": conCookie ? UA_NAV : UA,
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
     "clientType": "android_mxl",
@@ -188,6 +188,7 @@ function apiHeaders(c) {
     "Referer": SITIO,
     "Origin": "https://shiwaimov.com"
   };
+  if (c && c.cookies) h.Cookie = c.cookies;
   if (c && c.credencial) h["X-Cred"] = c.credencial;
   return h;
 }
@@ -222,42 +223,56 @@ function jsonFromPage(html) {
   } catch (e) { return null; }
 }
 
-function normBase(raw) {
-  let s = String(raw || "").trim();
-  if (!s) return "";
-  if (s.indexOf("http://") !== 0 && s.indexOf("https://") !== 0) s = "http://" + s;
-  return s.replace(/\/+$/, "");
-}
-
-function viaProxy(base, url) {
-  return base + "/proxy/" + String(url).replace(/^https?:\/\//, "");
-}
-
-function proxyBase() {
-  try { return normBase(kino.config.get("proxy")); } catch (e) { return ""; }
-}
-
 function hayNavegador() {
   return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
 }
 
-async function pingProxy(base) {
-  if (!base) return false;
-  if (proxyOkAt && Date.now() - proxyOkAt < 45000) return true;
-  reqs++;
+/* ---------- cookie de paso ---------- */
+
+async function cookieGuardada() {
   try {
-    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA }, timeoutMs: 2500 });
-    if (!r.ok) return false;
-    const text = await bodyOf(r);
-    if (!/"status"\s*:\s*"ok"/.test(text)) return false;
-    proxyOkAt = Date.now();
-    return true;
-  } catch (e) {
-    return false;
-  }
+    const g = await kino.storage.get("cfck");
+    if (!g) return "";
+    const d = JSON.parse(g);
+    if (d && d.v && Date.now() - Number(d.t) < VIDA_COOKIE) return String(d.v);
+  } catch (e) {}
+  return "";
 }
 
-/* ---------- credencial ---------- */
+async function borrarCookie() {
+  try { await kino.storage.set("cfck", ""); } catch (e) {}
+}
+
+async function desbloquear() {
+  if (!hayNavegador()) return "";
+  const ya = await cookieGuardada();
+  if (ya) return ya;
+
+  for (let i = 0; i < 2 && canSpend(); i++) {
+    reqs++;
+    const op = {
+      headers: { "User-Agent": UA_NAV, Accept: "text/html,application/xhtml+xml" },
+      waitFor: true,
+      timeoutMs: 28000
+    };
+    try { op.collect = { cookies: ["cf_clearance", "__cf_bm"] }; } catch (e) {}
+    try { op.doneWhen = { cookies: ["cf_clearance"] }; } catch (e) {}
+    let p = null;
+    try {
+      p = await kino.browser.page(SITIO, op);
+    } catch (e) {
+      log("desbloqueo error " + ((e && e.code) || e));
+    }
+    const ck = aCookie(p && p.cookies);
+    if (ck) {
+      try { await kino.storage.set("cfck", JSON.stringify({ t: Date.now(), v: ck })); } catch (e) {}
+      log("clearance ok");
+      return ck;
+    }
+    log("clearance intento " + i + " sin cookie, pagina " + ((p && p.html) ? String(p.html).length : 0));
+  }
+  return "";
+}
 
 async function credGuardada() {
   const crudo = await kino.storage.get("cred");
@@ -269,13 +284,31 @@ async function credGuardada() {
   return null;
 }
 
+/* ---------- petición ---------- */
+
 async function pedir(url, c) {
+  const ck = await cookieGuardada();
+  const cc = { device: c && c.device, credencial: c && c.credencial, forma: c && c.forma, cookies: ck };
+  if (!canSpend()) return { estado: "tiempo" };
   reqs++;
   try {
-    const r = await kino.fetch(url, { headers: apiHeaders(c), timeoutMs: 9000 });
+    const r = await kino.fetch(url, { headers: apiHeaders(cc), timeoutMs: 10000 });
     const text = await bodyOf(r);
-    if (r.status === 403 || blocked(text)) return { estado: "bloqueado" };
     if (r.status === 401) return { estado: "401" };
+    if (r.status === 403 || blocked(text)) {
+      await borrarCookie();
+      const nueva = await desbloquear();
+      if (nueva) {
+        reqs++;
+        const r2 = await kino.fetch(url, { headers: apiHeaders(Object.assign({}, cc, { cookies: nueva })), timeoutMs: 10000 });
+        const t2 = await bodyOf(r2);
+        if (r2.ok && !blocked(t2)) {
+          const d2 = jsonFromText(t2);
+          if (d2) return { estado: "ok", data: d2 };
+        }
+      }
+      return { estado: "bloqueado" };
+    }
     if (!r.ok) return { estado: "http " + r.status, texto: text };
     const d = jsonFromText(text);
     if (d) return { estado: "ok", data: d };
@@ -289,11 +322,11 @@ async function registrar() {
   if (typeof kino.crypto.hmac !== "function") {
     throw kino.error("unavailable", "sin hmac", { userMessage: "Actualiza Kino para conectar con MXL." });
   }
+  await desbloquear();
   const id = await nuevoId();
   const mensaje = id + APARATO + CERT;
-  const formas = ordenFormas(await formaGuardada());
 
-  for (const f of formas) {
+  for (const f of ordenFormas(await formaGuardada())) {
     if (!canSpend()) break;
     let firma = "";
     try {
@@ -306,7 +339,7 @@ async function registrar() {
     const ruta = "/registrar?id=" + enc(id) + "&fs=" + firma + "&v=" + Date.now() +
       "&red=wifi&m=" + enc(APARATO) + "&pa=" + PAIS;
     const res = await pedir(BASE + ruta, c);
-    log("registrar f" + f + " -> " + res.estado + " " + String(res.texto || "").slice(0, 100));
+    log("registrar f" + f + " -> " + res.estado + " " + String(res.texto || "").slice(0, 90));
     if (res.estado === "bloqueado") continue;
     await guardarForma(f);
     if (res.estado !== "ok") return null;
@@ -327,7 +360,7 @@ async function asegurarCred() {
   return cred;
 }
 
-/* ---------- caché y navegador ---------- */
+/* ---------- caché ---------- */
 
 async function cacheGet(key) {
   try {
@@ -351,54 +384,17 @@ async function cachePut(key, data) {
   } catch (e) {}
 }
 
-async function browserDown() {
-  if (!browserDownUntil) {
-    try { browserDownUntil = Number(await kino.storage.get("navdown")) || 0; } catch (e) {}
-  }
-  return Date.now() < browserDownUntil;
-}
-
-async function markBrowserDown() {
-  browserDownUntil = Date.now() + BROWSER_COOLDOWN_MS;
-  try { await kino.storage.set("navdown", browserDownUntil); } catch (e) {}
-}
-
 async function getText(url, headers) {
   const h = headers || {};
-  if (canSpend()) {
-    reqs++;
-    try {
-      const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
-      const text = await bodyOf(r);
-      if (r.ok && text && !blocked(text)) return text;
-    } catch (e) {}
-  }
-  const base = proxyBase();
-  if (!base || !canSpend()) return "";
+  if (!canSpend()) return "";
   reqs++;
   try {
-    const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
+    const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
     const text = await bodyOf(r);
-    if (r.ok && text && !proxyFailed(text) && !blocked(text)) return text;
+    if (r.ok && text && !blocked(text)) return text;
   } catch (e) {}
   return "";
 }
-
-async function porNavegador(url) {
-  reqs++;
-  const p = await kino.browser.page(url, {
-    headers: { "User-Agent": UA_NAV, Accept: "application/json, text/plain, */*", Referer: SITIO },
-    waitFor: true,
-    timeoutMs: BROWSER_MS
-  });
-  const html = String((p && p.html) || "");
-  const data = jsonFromPage(html);
-  if (data) return data;
-  if (blocked(html)) return "bloqueado";
-  return p && p.status ? "pagina " + p.status : "pagina";
-}
-
-/* ---------- llamadas ---------- */
 
 function rutas(path) {
   const limpio = String(path || "").replace(/^\/api\/v1\/access-sentry/, "").replace(/^\/api\/v1/, "");
@@ -410,18 +406,16 @@ async function mxlJson(path) {
   const hit = await cacheGet(path);
   if (hit) { log("cache", path); return hit; }
 
-  const base = proxyBase();
-  const lista = rutas(path);
-  let last = "";
-  let forma = 0;
-
+  const ck = await desbloquear();
   const c0 = (await asegurarCred()) || { device: await nuevoId(), forma: await formaGuardada() };
+  let last = "";
+  let forma = c0.forma || 0;
 
-  for (const f of ordenFormas(c0.forma || 0)) {
+  for (const f of ordenFormas(forma)) {
     if (!canSpend()) break;
     const c = { device: c0.device, credencial: c0.credencial, forma: f };
     let paso = false;
-    for (const ruta of lista) {
+    for (const ruta of rutas(path)) {
       if (!canSpend()) break;
       const res = await pedir(BASE + ruta, c);
       last = res.estado;
@@ -433,39 +427,8 @@ async function mxlJson(path) {
     if (paso) { forma = f; await guardarForma(f); break; }
   }
 
-  if (base && canSpend() && (await pingProxy(base))) {
-    for (const ruta of lista) {
-      if (!canSpend()) break;
-      reqs++;
-      try {
-        const r = await kino.fetch(viaProxy(base, BASE + ruta), { headers: apiHeaders({ device: c0.device, credencial: c0.credencial, forma: forma }), timeoutMs: 9000 });
-        const text = await bodyOf(r);
-        if (proxyFailed(text)) { last = "proxy"; continue; }
-        if (blocked(text)) { last = "bloqueado"; continue; }
-        if (!r.ok) { last = "http " + r.status; continue; }
-        const data = jsonFromText(text);
-        if (data) { await cachePut(path, data); return data; }
-        last = "json";
-      } catch (e) { last = (e && e.code) || "proxy"; }
-    }
-  }
-
-  if (hayNavegador() && canSpend() && !(await browserDown())) {
-    try {
-      const r = await porNavegador(BASE + lista[0]);
-      if (r && typeof r === "object") { await cachePut(path, r); return r; }
-      last = String(r);
-      if (last === "bloqueado") await markBrowserDown();
-      log("navegador sin paso", path, last);
-    } catch (e) {
-      last = (e && e.code) || "navegador";
-      if (last === "blocked" || last === "rate_limited") await markBrowserDown();
-      log("navegador error", path, last);
-    }
-  }
-
-  log("mxl sin respuesta", path, last, "forma", forma, "peticiones", reqs);
-  if (last === "bloqueado" || last === "blocked") throw kino.error("unavailable", "cf", { userMessage: pick(MSG.block) });
+  log("mxl sin respuesta", path, last, "forma", forma, "cookie", ck ? "si" : "no", "peticiones", reqs);
+  if (last === "bloqueado") throw kino.error("unavailable", "cf", { userMessage: pick(MSG.block) });
   throw kino.error("unavailable", "mxl " + last, { userMessage: pick(MSG.down) });
 }
 
@@ -501,24 +464,23 @@ function toItem(r, kind) {
 export async function settingsStatus() {
   await null;
   reqs = 0;
-  deadline = Date.now() + 24000;
-  proxyOkAt = 0;
+  deadline = Date.now() + 30000;
   cred = null;
 
+  const ck = await desbloquear();
   const c = await asegurarCred();
   const credTxt = (c && c.credencial) ? "cred ok" : "sin cred";
-  const base = proxyBase();
-  const proxyTxt = base ? ((await pingProxy(base)) ? "proxy ok" : "proxy mal") : "sin proxy";
+  const ckTxt = ck ? "cookie ok" : "sin cookie";
 
   let props = "";
   for (const f of PROPS) {
     if (!canSpend()) break;
     const res = await pedir(BASE + "/" + f, c || { forma: await formaGuardada() });
     props += " " + f.slice(0, 4) + "=" + res.estado;
-    if (res.estado === "ok" || res.estado === "json") props += "[" + String(res.texto || JSON.stringify(res.data || {})).replace(/\s+/g, " ").slice(0, 60) + "]";
+    if (res.texto) props += "[" + String(res.texto).replace(/\s+/g, " ").slice(0, 45) + "]";
   }
 
-  return { estado: credTxt + " · " + proxyTxt + " ·" + props };
+  return { estado: ckTxt + " · " + credTxt + " ·" + props };
 }
 
 export async function search(arg) {
@@ -711,7 +673,7 @@ function lazyRef(kind, id, sn, ep, index) {
 export async function resolve(ref) {
   await null;
   reqs = 0;
-  deadline = Date.now() + (hayNavegador() ? 68000 : 17000);
+  deadline = Date.now() + 70000;
   const parts = String(ref || "").split(":");
   const kind = parts[0];
 
@@ -720,7 +682,7 @@ export async function resolve(ref) {
     const first = data && data.episodes && data.episodes[0];
     if (!first) throw kino.error("not_found", "serie sin episodios", { userMessage: pick(MSG.empty) });
     reqs = 0;
-    deadline = Date.now() + (hayNavegador() ? 68000 : 17000);
+    deadline = Date.now() + 70000;
     return resolve(first.ref);
   }
 
