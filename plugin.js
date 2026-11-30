@@ -76,8 +76,8 @@ function isM3u8(u) { return /\.m3u8(?:[?#]|$)/i.test(u); }
 function isMp4(u) { return /\.mp4(?:[?#]|$)/i.test(u); }
 
 function blocked(body) {
-  return /blocked_resolve|you have been blocked|Attention Required|cf-error-details|cf-browser-verification|Just a moment\.\.\.|Enable JavaScript and cookies/i
-    .test(String(body || "").slice(0, 1200));
+  return /blocked_resolve|you have been blocked|Attention Required|cf-error-details|cf-browser-verification|Just a moment\.\.\.|Enable JavaScript and cookies|checking your browser/i
+    .test(String(body || "").slice(0, 1500));
 }
 
 function proxyFailed(body) {
@@ -193,6 +193,16 @@ async function getText(url, headers) {
   return "";
 }
 
+async function porNavegador(url) {
+  reqs++;
+  const p = await kino.browser.page(url, { timeoutMs: 14000, waitFor: /"servers"|"error"|"message"/ });
+  const html = String((p && p.html) || "");
+  const data = jsonFromPage(html);
+  if (data) return data;
+  if (blocked(html)) return "bloqueado";
+  return p && p.status ? "pagina " + p.status : "pagina";
+}
+
 async function mxlJson(path) {
   await null;
   const sep = path.indexOf("?") === -1 ? "?" : "&";
@@ -200,29 +210,24 @@ async function mxlJson(path) {
   const base = proxyBase();
   let last = "";
 
-  if (hayNavegador()) {
-    for (let i = 0; i < API.length && canSpend(); i++) {
-      reqs++;
-      try {
-        const p = await kino.browser.page(API[i] + full, { timeoutMs: 12000 });
-        const html = String((p && p.html) || "");
-        if (blocked(html)) { last = "bloqueado"; continue; }
-        const data = jsonFromPage(html);
-        if (data) return data;
-        last = p && p.status ? "pagina " + p.status : "pagina";
-      } catch (e) {
-        last = (e && e.code) || "navegador";
-        if (last === "rate_limited") break;
-      }
+  if (hayNavegador() && canSpend()) {
+    try {
+      const r = await porNavegador(API[0] + full);
+      if (r && typeof r === "object") { log("navegador ok", path); return r; }
+      last = String(r);
+      log("navegador sin paso", path, last);
+    } catch (e) {
+      last = (e && e.code) || "navegador";
+      log("navegador error", path, last);
     }
-    if (last === "bloqueado" || last === "navegador") log("navegador sin paso", path, last);
+    deadline = Date.now() + 6000;
   }
 
   if (base && canSpend() && (await pingProxy(base))) {
     for (let i = 0; i < API.length && canSpend(); i++) {
       reqs++;
       try {
-        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 9000 });
+        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 8000 });
         const text = await bodyOf(r);
         if (proxyFailed(text)) { last = "proxy"; continue; }
         if (blocked(text)) { last = "bloqueado"; continue; }
@@ -239,7 +244,7 @@ async function mxlJson(path) {
   for (let i = 0; i < API.length && canSpend(); i++) {
     reqs++;
     try {
-      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 9000 });
+      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 8000 });
       const text = await bodyOf(r);
       if (blocked(text)) { last = "bloqueado"; continue; }
       if (!r.ok) { last = "http " + r.status; continue; }
@@ -293,7 +298,7 @@ export async function settingsStatus() {
   proxyOkAt = 0;
   const base = proxyBase();
   const nav = hayNavegador() ? "navegador disponible" : "sin navegador";
-  if (!base) return { estado: "Sin proxy: " + nav + ". El servidor puede bloquear." };
+  if (!base) return { estado: "Sin proxy: " + nav };
   if (await pingProxy(base)) return { estado: "Proxy conectado en " + base };
   return { estado: "El proxy no responde en " + base };
 }
@@ -488,7 +493,7 @@ function lazyRef(kind, id, sn, ep, index) {
 export async function resolve(ref) {
   await null;
   reqs = 0;
-  deadline = Date.now() + 15000;
+  deadline = Date.now() + 19000;
   const parts = String(ref || "").split(":");
   const kind = parts[0];
 
@@ -497,7 +502,7 @@ export async function resolve(ref) {
     const first = data && data.episodes && data.episodes[0];
     if (!first) throw kino.error("not_found", "serie sin episodios", { userMessage: pick(MSG.empty) });
     reqs = 0;
-    deadline = Date.now() + 15000;
+    deadline = Date.now() + 19000;
     return resolve(first.ref);
   }
 
