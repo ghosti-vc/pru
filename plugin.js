@@ -26,10 +26,12 @@ function tmdbLang() { return en() ? "en-US" : "es-ES"; }
 const MSG = {
   down: ["El servidor de MXL no responde ahora. Inténtalo más tarde.",
          "MXL is not answering right now. Try again later."],
-  noproxy: ["Escribe la dirección del proxy en la configuración del plugin.",
-            "Type the proxy address in the plugin settings."],
+  noproxy: ["El servidor bloqueó la conexión. Escribe la dirección del proxy en la configuración.",
+            "The server blocked the connection. Type the proxy address in the settings."],
   proxy: ["El proxy del celular no responde. Revísalo en Termux.",
           "The phone proxy is not answering. Check it in Termux."],
+  block: ["El servidor bloqueó la conexión. Inténtalo otra vez en un rato.",
+          "The server blocked the connection. Try again in a while."],
   empty: ["Este título no tiene ningún servidor disponible.",
           "This title has no server available."],
   tmdb: ["No pude cargar el catálogo. Revisa tu conexión.",
@@ -75,7 +77,7 @@ function isMp4(u) { return /\.mp4(?:[?#]|$)/i.test(u); }
 
 function blocked(body) {
   return /blocked_resolve|you have been blocked|Attention Required|cf-error-details|cf-browser-verification|Just a moment\.\.\.|Enable JavaScript and cookies/i
-    .test(String(body || "").slice(0, 900));
+    .test(String(body || "").slice(0, 1200));
 }
 
 function proxyFailed(body) {
@@ -113,6 +115,28 @@ async function bodyOf(r) {
   try { return JSON.stringify(await r.json()); } catch (e) { return ""; }
 }
 
+function jsonFromPage(html) {
+  let t = unescapeText(String(html || ""));
+  t = t.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+       .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const i = t.indexOf("{");
+  const j = t.lastIndexOf("}");
+  if (i === -1 || j <= i) return null;
+  try {
+    const d = JSON.parse(t.slice(i, j + 1));
+    return d && typeof d === "object" ? d : null;
+  } catch (e) { return null; }
+}
+
+function jsonFromText(text) {
+  const t = unescapeText(String(text || "")).trim();
+  if (!t) return null;
+  try {
+    const d = JSON.parse(t);
+    return d && typeof d === "object" ? d : null;
+  } catch (e) { return null; }
+}
+
 function normBase(raw) {
   let s = String(raw || "").trim();
   if (!s) return "";
@@ -126,6 +150,10 @@ function viaProxy(base, url) {
 
 function proxyBase() {
   try { return normBase(kino.config.get("proxy")); } catch (e) { return ""; }
+}
+
+function hayNavegador() {
+  return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
 }
 
 async function pingProxy(base) {
@@ -160,43 +188,72 @@ async function getText(url, headers) {
   try {
     const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
     const text = await bodyOf(r);
-    if (r.ok && text && !proxyFailed(text)) return text;
+    if (r.ok && text && !proxyFailed(text) && !blocked(text)) return text;
   } catch (e) {}
   return "";
 }
 
 async function mxlJson(path) {
   await null;
-  const base = proxyBase();
-  if (!base) throw kino.error("auth_required", "sin proxy", { userMessage: pick(MSG.noproxy) });
-  if (!(await pingProxy(base))) {
-    log("proxy sin respuesta", base);
-    throw kino.error("unavailable", "proxy caido", { userMessage: pick(MSG.proxy) });
-  }
-
   const sep = path.indexOf("?") === -1 ? "?" : "&";
   const full = path + sep + "appid=" + APPID;
+  const base = proxyBase();
   let last = "";
+
+  if (hayNavegador()) {
+    for (let i = 0; i < API.length && canSpend(); i++) {
+      reqs++;
+      try {
+        const p = await kino.browser.page(API[i] + full, { timeoutMs: 12000 });
+        const html = String((p && p.html) || "");
+        if (blocked(html)) { last = "bloqueado"; continue; }
+        const data = jsonFromPage(html);
+        if (data) return data;
+        last = p && p.status ? "pagina " + p.status : "pagina";
+      } catch (e) {
+        last = (e && e.code) || "navegador";
+        if (last === "rate_limited") break;
+      }
+    }
+    if (last === "bloqueado" || last === "navegador") log("navegador sin paso", path, last);
+  }
+
+  if (base && canSpend() && (await pingProxy(base))) {
+    for (let i = 0; i < API.length && canSpend(); i++) {
+      reqs++;
+      try {
+        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 9000 });
+        const text = await bodyOf(r);
+        if (proxyFailed(text)) { last = "proxy"; continue; }
+        if (blocked(text)) { last = "bloqueado"; continue; }
+        if (!r.ok) { last = "http " + r.status; continue; }
+        const data = jsonFromText(text);
+        if (data) return data;
+        last = "json";
+      } catch (e) {
+        last = (e && e.code) || "proxy";
+      }
+    }
+  }
 
   for (let i = 0; i < API.length && canSpend(); i++) {
     reqs++;
     try {
-      const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 9000 });
+      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 9000 });
       const text = await bodyOf(r);
-      if (proxyFailed(text)) { last = "proxy"; continue; }
-      if (!r.ok) { last = "http " + r.status; continue; }
       if (blocked(text)) { last = "bloqueado"; continue; }
-      try {
-        const data = JSON.parse(text);
-        if (data) return data;
-        last = "vacio";
-      } catch (e) { last = "json"; }
+      if (!r.ok) { last = "http " + r.status; continue; }
+      const data = jsonFromText(text);
+      if (data) return data;
+      last = "json";
     } catch (e) {
-      last = (e && e.code) || "proxy";
+      last = (e && e.code) || "red";
     }
   }
 
   log("mxl sin respuesta", path, last, "peticiones", reqs);
+  if (last === "bloqueado") throw kino.error("geo_blocked", "cf", { userMessage: pick(MSG.block) });
+  if (!base && !hayNavegador()) throw kino.error("auth_required", "sin proxy", { userMessage: pick(MSG.noproxy) });
   throw kino.error("unavailable", "mxl " + last, { userMessage: pick(MSG.down) });
 }
 
@@ -235,7 +292,8 @@ export async function settingsStatus() {
   deadline = Date.now() + 6000;
   proxyOkAt = 0;
   const base = proxyBase();
-  if (!base) return { estado: "Escribe la direccion del proxy en la configuracion." };
+  const nav = hayNavegador() ? "navegador disponible" : "sin navegador";
+  if (!base) return { estado: "Sin proxy: " + nav + ". El servidor puede bloquear." };
   if (await pingProxy(base)) return { estado: "Proxy conectado en " + base };
   return { estado: "El proxy no responde en " + base };
 }
