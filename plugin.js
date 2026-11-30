@@ -1,4 +1,6 @@
 const UA = "okhttp/4.12.0";
+// FIX: UA de navegador solo para la API; el de okhttp se queda para el reproductor.
+const UA_NAV = "Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const APPID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
 const DEVICE = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
 const API = ["https://prop.shiwaimov.com", "https://api.shiwaimov.com", "https://check.shiwaimov.com"];
@@ -10,10 +12,15 @@ const MAX_EPISODES = 5000;
 const MAX_CANDIDATES = 4;
 const MAX_EMBED_DEPTH = 3;
 const MAX_REQUESTS = 45;
+// FIX: techos de tiempo reales.
+const BROWSER_MS = 9000;
+const CACHE_MS = 300000;
+const BROWSER_COOLDOWN_MS = 600000;
 
 let reqs = 0;
 let deadline = 0;
 let proxyOkAt = 0;
+let browserDownUntil = 0;
 
 function log() {
   try { kino.log(Array.prototype.slice.call(arguments).join(" ")); } catch (e) {}
@@ -76,7 +83,7 @@ function isM3u8(u) { return /\.m3u8(?:[?#]|$)/i.test(u); }
 function isMp4(u) { return /\.mp4(?:[?#]|$)/i.test(u); }
 
 function blocked(body) {
-  return /blocked_resolve|you have been blocked|Attention Required|cf-error-details|cf-browser-verification|Just a moment\.\.\.|Enable JavaScript and cookies|checking your browser/i
+  return /blocked_resolve|you have been blocked|Attention Required|cf-error-details|cf-browser-verification|cf-chl|Just a moment\.\.\.|Enable JavaScript and cookies|checking your browser/i
     .test(String(body || "").slice(0, 1500));
 }
 
@@ -94,10 +101,16 @@ function apiHeaders() {
     const abs = Math.abs(mins);
     offset = (mins < 0 ? "-" : "+") + ("0" + Math.floor(abs / 60)).slice(-2) + ":" + ("0" + (abs % 60)).slice(-2);
   } catch (e) {}
+  // FIX: cabeceras de navegador + las de la app, para pasar el puntaje de bots.
   return {
-    "User-Agent": UA,
+    "User-Agent": UA_NAV,
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+    "Origin": "https://shiwaimov.com",
+    "Referer": "https://shiwaimov.com/",
+    "Sec-Fetch-Site": "same-site",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Dest": "empty",
     "clientType": "android_mxl",
     "platformid": "android",
     "devicemodel": "android",
@@ -193,9 +206,10 @@ async function getText(url, headers) {
   return "";
 }
 
+// FIX: el navegador va con techo corto, no con 14 s.
 async function porNavegador(url) {
   reqs++;
-  const p = await kino.browser.page(url, { timeoutMs: 14000, waitFor: /"servers"|"error"|"message"/ });
+  const p = await kino.browser.page(url, { timeoutMs: BROWSER_MS, waitFor: /"servers"|"error"|"message"/ });
   const html = String((p && p.html) || "");
   const data = jsonFromPage(html);
   if (data) return data;
@@ -203,6 +217,43 @@ async function porNavegador(url) {
   return p && p.status ? "pagina " + p.status : "pagina";
 }
 
+// FIX: caché de la lista de servidores (el log repetía el mismo ref en 30 s).
+async function cacheGet(key) {
+  try {
+    const all = (await kino.storage.get("srv")) || {};
+    const e = all[key];
+    if (!e || Date.now() - e.at > CACHE_MS) return null;
+    return e.data;
+  } catch (e) { return null; }
+}
+
+async function cachePut(key, data) {
+  try {
+    const all = (await kino.storage.get("srv")) || {};
+    all[key] = { at: Date.now(), data: data };
+    const keys = Object.keys(all);
+    if (keys.length > 20) {
+      keys.sort(function (a, b) { return all[a].at - all[b].at; });
+      for (let i = 0; i < keys.length - 20; i++) delete all[keys[i]];
+    }
+    await kino.storage.set("srv", all);
+  } catch (e) {}
+}
+
+// FIX: enfriamiento del navegador, para no gastar el cupo de 20 lecturas por minuto.
+async function browserDown() {
+  if (!browserDownUntil) {
+    try { browserDownUntil = Number(await kino.storage.get("navdown")) || 0; } catch (e) {}
+  }
+  return Date.now() < browserDownUntil;
+}
+
+async function markBrowserDown() {
+  browserDownUntil = Date.now() + BROWSER_COOLDOWN_MS;
+  try { await kino.storage.set("navdown", browserDownUntil); } catch (e) {}
+}
+
+// FIX: orden nuevo — fetch directo, luego proxy, el navegador al final; sin recorte a 6 s.
 async function mxlJson(path) {
   await null;
   const sep = path.indexOf("?") === -1 ? "?" : "&";
@@ -210,54 +261,55 @@ async function mxlJson(path) {
   const base = proxyBase();
   let last = "";
 
-  if (hayNavegador() && canSpend()) {
+  const hit = await cacheGet(path);
+  if (hit) { log("cache", path); return hit; }
+
+  for (let i = 0; i < API.length && canSpend(); i++) {
+    reqs++;
     try {
-      const r = await porNavegador(API[0] + full);
-      if (r && typeof r === "object") { log("navegador ok", path); return r; }
-      last = String(r);
-      log("navegador sin paso", path, last);
-    } catch (e) {
-      last = (e && e.code) || "navegador";
-      log("navegador error", path, last);
-    }
-    deadline = Date.now() + 6000;
+      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 9000 });
+      const text = await bodyOf(r);
+      if (blocked(text)) { last = "bloqueado"; continue; }
+      if (!r.ok) { last = "http " + r.status; continue; }
+      const data = jsonFromText(text);
+      if (data) { await cachePut(path, data); return data; }
+      last = "json";
+    } catch (e) { last = (e && e.code) || "red"; }
   }
 
   if (base && canSpend() && (await pingProxy(base))) {
     for (let i = 0; i < API.length && canSpend(); i++) {
       reqs++;
       try {
-        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 8000 });
+        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 9000 });
         const text = await bodyOf(r);
         if (proxyFailed(text)) { last = "proxy"; continue; }
         if (blocked(text)) { last = "bloqueado"; continue; }
         if (!r.ok) { last = "http " + r.status; continue; }
         const data = jsonFromText(text);
-        if (data) return data;
+        if (data) { await cachePut(path, data); return data; }
         last = "json";
-      } catch (e) {
-        last = (e && e.code) || "proxy";
-      }
+      } catch (e) { last = (e && e.code) || "proxy"; }
     }
   }
 
-  for (let i = 0; i < API.length && canSpend(); i++) {
-    reqs++;
+  if (hayNavegador() && canSpend() && !(await browserDown())) {
     try {
-      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 8000 });
-      const text = await bodyOf(r);
-      if (blocked(text)) { last = "bloqueado"; continue; }
-      if (!r.ok) { last = "http " + r.status; continue; }
-      const data = jsonFromText(text);
-      if (data) return data;
-      last = "json";
+      const r = await porNavegador(API[0] + full);
+      if (r && typeof r === "object") { await cachePut(path, r); return r; }
+      last = String(r);
+      if (last === "bloqueado") await markBrowserDown();
+      log("navegador sin paso", path, last);
     } catch (e) {
-      last = (e && e.code) || "red";
+      last = (e && e.code) || "navegador";
+      if (last === "blocked" || last === "browser_unavailable" || last === "rate_limited") await markBrowserDown();
+      log("navegador error", path, last);
     }
   }
 
   log("mxl sin respuesta", path, last, "peticiones", reqs);
-  if (last === "bloqueado") throw kino.error("geo_blocked", "cf", { userMessage: pick(MSG.block) });
+  // FIX: un reto de Cloudflare no es geo_blocked.
+  if (last === "bloqueado" || last === "blocked") throw kino.error("unavailable", "cf", { userMessage: pick(MSG.block) });
   if (!base && !hayNavegador()) throw kino.error("auth_required", "sin proxy", { userMessage: pick(MSG.noproxy) });
   throw kino.error("unavailable", "mxl " + last, { userMessage: pick(MSG.down) });
 }
@@ -443,12 +495,13 @@ function urlsIn(text, ext) {
 function m3u8In(text) { return urlsIn(text, "m3u8"); }
 function mp4In(text) { return urlsIn(text, "mp4"); }
 
+// FIX: devuelve también el referer del embed, que es el que el CDN espera.
 async function playable(url, depth) {
   const d = depth || 0;
   const u = cleanUrl(url);
   if (!u) return null;
-  if (isM3u8(u)) return (await validateM3u8(u)) ? { url: u, mime: M3U8 } : null;
-  if (isMp4(u)) return { url: u, mime: "video/mp4" };
+  if (isM3u8(u)) return (await validateM3u8(u)) ? { url: u, mime: M3U8, referer: u } : null;
+  if (isMp4(u)) return { url: u, mime: "video/mp4", referer: u };
   if (d >= MAX_EMBED_DEPTH || !canSpend()) return null;
 
   let origin = u;
@@ -460,7 +513,7 @@ async function playable(url, depth) {
   if (blocked(text)) return null;
 
   const flat = unescapeText(text);
-  if (flat.indexOf("#EXTM3U") !== -1) return { url: u, mime: M3U8 };
+  if (flat.indexOf("#EXTM3U") !== -1) return { url: u, mime: M3U8, referer: u };
 
   let json = null;
   try { json = JSON.parse(flat); } catch (e) {}
@@ -468,10 +521,10 @@ async function playable(url, depth) {
 
   const lists = m3u8In(hay);
   for (let i = 0; i < lists.length && canSpend(); i++) {
-    if (await validateM3u8(lists[i], u)) return { url: lists[i], mime: M3U8 };
+    if (await validateM3u8(lists[i], u)) return { url: lists[i], mime: M3U8, referer: u };
   }
   const files = mp4In(hay);
-  if (files.length) return { url: files[0], mime: "video/mp4" };
+  if (files.length) return { url: files[0], mime: "video/mp4", referer: u };
 
   const iframe = /<iframe[^>]+src=["']([^"']+)["']/i.exec(text);
   if (iframe && iframe[1]) {
@@ -493,7 +546,8 @@ function lazyRef(kind, id, sn, ep, index) {
 export async function resolve(ref) {
   await null;
   reqs = 0;
-  deadline = Date.now() + 19000;
+  // FIX: 75 s con navegador aprobado, 17 s sin él.
+  deadline = Date.now() + (hayNavegador() ? 68000 : 17000);
   const parts = String(ref || "").split(":");
   const kind = parts[0];
 
@@ -502,7 +556,7 @@ export async function resolve(ref) {
     const first = data && data.episodes && data.episodes[0];
     if (!first) throw kino.error("not_found", "serie sin episodios", { userMessage: pick(MSG.empty) });
     reqs = 0;
-    deadline = Date.now() + 19000;
+    deadline = Date.now() + (hayNavegador() ? 68000 : 17000);
     return resolve(first.ref);
   }
 
@@ -556,7 +610,7 @@ export async function resolve(ref) {
   const out = {
     url: stream.url,
     mime: stream.mime,
-    headers: { "User-Agent": UA, "Referer": origin + "/" }
+    headers: { "User-Agent": UA, "Referer": stream.referer || (origin + "/") }
   };
   if (alternatives.length) out.alternatives = alternatives;
   return out;
