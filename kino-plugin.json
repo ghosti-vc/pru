@@ -1,20 +1,31 @@
 {
-  "id": "playlatam",
-  "name": "EpiX",
-  "version": "1.0.6",
-  "apiVersion": 6,
+  "id": "pelismxl",
+  "name": "PelisMXL",
+  "version": "0.4.0",
+  "apiVersion": 9,
   "entry": "plugin.js",
-  "description": "Películas y series de PlayLatam, con su catálogo y sus reproductores.",
-  "author": "Ghosti-vc",
-  "hosts": [
-    "playlatam.site"
-  ],
+  "icon": "icon.png",
+  "author": "ghosti-vc",
+  "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL. Necesita el proxy en Termux.",
+  "categories": ["movies", "series"],
+  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com"],
+  "fetchHosts": "any",
   "streamHosts": "any",
-  "capabilities": [
-    "home",
-    "search",
-    "episodes",
-    "resolve",
-    "download"
+  "capabilities": ["search", "home", "episodes", "resolve"],
+  "settings": [
+    {
+      "key": "estado",
+      "type": "status",
+      "label": "Estado del proxy",
+      "labelEn": "Proxy status"
+    },
+    {
+      "key": "proxy",
+      "type": "url",
+      "label": "Proxy en el celular",
+      "labelEn": "Proxy on the phone",
+      "hint": "http://192.168.1.50:9223",
+      "hintEn": "http://192.168.1.50:9223"
+    }
   ]
 }
