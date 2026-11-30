@@ -19,7 +19,7 @@ const MAX_CANDIDATES = 4;
 const MAX_EMBED_DEPTH = 3;
 const MAX_REQUESTS = 45;
 const CACHE_MS = 300000;
-const PROPS = ["init-encript.properties", "application-encript.properties"];
+const PAGINA_MS = 25000;
 
 let reqs = 0;
 let deadline = 0;
@@ -227,8 +227,6 @@ function hayNavegador() {
   return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
 }
 
-/* ---------- cookie de paso ---------- */
-
 async function cookieGuardada() {
   try {
     const g = await kino.storage.get("cfck");
@@ -243,33 +241,40 @@ async function borrarCookie() {
   try { await kino.storage.set("cfck", ""); } catch (e) {}
 }
 
+async function paginaConOpciones(url, juego) {
+  if (!canSpend()) return null;
+  reqs++;
+  const op = { headers: { "User-Agent": UA_NAV, Accept: "application/json, text/plain, */*", Referer: SITIO }, waitFor: true, timeoutMs: PAGINA_MS };
+  if (juego === 1) {
+    op.collect = { cookies: ["cf_clearance", "__cf_bm"] };
+    op.doneWhen = { cookies: ["cf_clearance"] };
+  } else if (juego === 2) {
+    op.collect = { cookies: true };
+  }
+  try {
+    return await kino.browser.page(url, op);
+  } catch (e) {
+    log("pagina opciones" + juego + " -> " + ((e && e.code) || e));
+    return null;
+  }
+}
+
 async function desbloquear() {
   if (!hayNavegador()) return "";
   const ya = await cookieGuardada();
   if (ya) return ya;
 
-  for (let i = 0; i < 2 && canSpend(); i++) {
-    reqs++;
-    const op = {
-      headers: { "User-Agent": UA_NAV, Accept: "text/html,application/xhtml+xml" },
-      waitFor: true,
-      timeoutMs: 28000
-    };
-    try { op.collect = { cookies: ["cf_clearance", "__cf_bm"] }; } catch (e) {}
-    try { op.doneWhen = { cookies: ["cf_clearance"] }; } catch (e) {}
-    let p = null;
-    try {
-      p = await kino.browser.page(SITIO, op);
-    } catch (e) {
-      log("desbloqueo error " + ((e && e.code) || e));
-    }
-    const ck = aCookie(p && p.cookies);
+  for (const juego of [1, 2, 0]) {
+    if (!canSpend()) break;
+    const p = await paginaConOpciones(SITIO, juego);
+    if (!p) continue;
+    const ck = aCookie(p.cookies);
     if (ck) {
       try { await kino.storage.set("cfck", JSON.stringify({ t: Date.now(), v: ck })); } catch (e) {}
-      log("clearance ok");
+      log("clearance ok con opciones" + juego);
       return ck;
     }
-    log("clearance intento " + i + " sin cookie, pagina " + ((p && p.html) ? String(p.html).length : 0));
+    log("opciones" + juego + " sin cookie, pagina " + String((p && p.html) || "").length);
   }
   return "";
 }
@@ -286,43 +291,62 @@ async function credGuardada() {
 
 /* ---------- petición ---------- */
 
+async function porPagina(url, c) {
+  if (!hayNavegador() || !canSpend()) return { estado: "bloqueado" };
+  const p = await paginaConOpciones(url, 0);
+  if (!p) return { estado: "navegador" };
+  const html = String((p && p.html) || "");
+  const d = jsonFromPage(html);
+  if (d) return { estado: "ok", data: d };
+  if (blocked(html)) return { estado: "bloqueado" };
+  return { estado: "pagina", texto: html.slice(0, 160) };
+}
+
 async function pedir(url, c) {
   const ck = await cookieGuardada();
   const cc = { device: c && c.device, credencial: c && c.credencial, forma: c && c.forma, cookies: ck };
-  if (!canSpend()) return { estado: "tiempo" };
-  reqs++;
-  try {
-    const r = await kino.fetch(url, { headers: apiHeaders(cc), timeoutMs: 10000 });
-    const text = await bodyOf(r);
-    if (r.status === 401) return { estado: "401" };
-    if (r.status === 403 || blocked(text)) {
-      await borrarCookie();
-      const nueva = await desbloquear();
-      if (nueva) {
-        reqs++;
-        const r2 = await kino.fetch(url, { headers: apiHeaders(Object.assign({}, cc, { cookies: nueva })), timeoutMs: 10000 });
-        const t2 = await bodyOf(r2);
-        if (r2.ok && !blocked(t2)) {
-          const d2 = jsonFromText(t2);
-          if (d2) return { estado: "ok", data: d2 };
-        }
+
+  if (ck && canSpend()) {
+    reqs++;
+    try {
+      const r = await kino.fetch(url, { headers: apiHeaders(cc), timeoutMs: 10000 });
+      const text = await bodyOf(r);
+      if (r.status === 401) return { estado: "401" };
+      if (r.ok && !blocked(text)) {
+        const d = jsonFromText(text);
+        if (d) return { estado: "ok", data: d };
+        return { estado: "json", texto: text };
       }
-      return { estado: "bloqueado" };
-    }
-    if (!r.ok) return { estado: "http " + r.status, texto: text };
-    const d = jsonFromText(text);
-    if (d) return { estado: "ok", data: d };
-    return { estado: "json", texto: text };
-  } catch (e) {
-    return { estado: (e && e.code) || "red" };
+      await borrarCookie();
+    } catch (e) {}
   }
+
+  const res = await porPagina(url, cc);
+  if (res.estado === "ok") return res;
+
+  if (!(await cookieGuardada()) && canSpend()) {
+    const nueva = await desbloquear();
+    if (nueva) {
+      reqs++;
+      try {
+        const r = await kino.fetch(url, { headers: apiHeaders(Object.assign({}, cc, { cookies: nueva })), timeoutMs: 10000 });
+        const text = await bodyOf(r);
+        if (r.status === 401) return { estado: "401" };
+        if (r.ok && !blocked(text)) {
+          const d = jsonFromText(text);
+          if (d) return { estado: "ok", data: d };
+        }
+      } catch (e) {}
+    }
+  }
+
+  return res;
 }
 
 async function registrar() {
   if (typeof kino.crypto.hmac !== "function") {
     throw kino.error("unavailable", "sin hmac", { userMessage: "Actualiza Kino para conectar con MXL." });
   }
-  await desbloquear();
   const id = await nuevoId();
   const mensaje = id + APARATO + CERT;
 
@@ -406,7 +430,6 @@ async function mxlJson(path) {
   const hit = await cacheGet(path);
   if (hit) { log("cache", path); return hit; }
 
-  const ck = await desbloquear();
   const c0 = (await asegurarCred()) || { device: await nuevoId(), forma: await formaGuardada() };
   let last = "";
   let forma = c0.forma || 0;
@@ -427,7 +450,7 @@ async function mxlJson(path) {
     if (paso) { forma = f; await guardarForma(f); break; }
   }
 
-  log("mxl sin respuesta", path, last, "forma", forma, "cookie", ck ? "si" : "no", "peticiones", reqs);
+  log("mxl sin respuesta", path, last, "forma", forma, "peticiones", reqs);
   if (last === "bloqueado") throw kino.error("unavailable", "cf", { userMessage: pick(MSG.block) });
   throw kino.error("unavailable", "mxl " + last, { userMessage: pick(MSG.down) });
 }
@@ -464,7 +487,7 @@ function toItem(r, kind) {
 export async function settingsStatus() {
   await null;
   reqs = 0;
-  deadline = Date.now() + 30000;
+  deadline = Date.now() + 40000;
   cred = null;
 
   const ck = await desbloquear();
@@ -472,15 +495,12 @@ export async function settingsStatus() {
   const credTxt = (c && c.credencial) ? "cred ok" : "sin cred";
   const ckTxt = ck ? "cookie ok" : "sin cookie";
 
-  let props = "";
-  for (const f of PROPS) {
-    if (!canSpend()) break;
-    const res = await pedir(BASE + "/" + f, c || { forma: await formaGuardada() });
-    props += " " + f.slice(0, 4) + "=" + res.estado;
-    if (res.texto) props += "[" + String(res.texto).replace(/\s+/g, " ").slice(0, 45) + "]";
-  }
+  let sonda = "-";
+  const res = await pedir(BASE + "/init-encript.properties", c || { forma: await formaGuardada() });
+  sonda = res.estado;
+  if (res.texto) sonda += "[" + String(res.texto).replace(/\s+/g, " ").slice(0, 60) + "]";
 
-  return { estado: ckTxt + " · " + credTxt + " ·" + props };
+  return { estado: ckTxt + " · " + credTxt + " · init=" + sonda };
 }
 
 export async function search(arg) {
