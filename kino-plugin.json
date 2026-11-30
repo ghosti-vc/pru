@@ -1,20 +1,15 @@
 {
-  "id": "pelisjuanita",
-  "name": "MovieX",
-  "description": "Películas y series, en español.",
-  "version": "1.3.5",
-  "apiVersion": 20,
+  "id": "playlatam",
+  "name": "EpiX",
+  "version": "1.0.6",
+  "apiVersion": 6,
   "entry": "plugin.js",
-  "icon": "",
+  "description": "Películas y series de PlayLatam, con su catálogo y sus reproductores.",
+  "author": "Ghosti-vc",
   "hosts": [
-    "pelisjuanita.com",
-    "www.pelisjuanita.com",
-    "*.pelisjuanita.com",
-    "image.tmdb.org"
+    "playlatam.site"
   ],
-  "fetchHosts": "any",
   "streamHosts": "any",
-  "browser": true,
   "capabilities": [
     "home",
     "search",
