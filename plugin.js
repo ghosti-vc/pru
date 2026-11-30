@@ -101,14 +101,12 @@ function aCookie(c) {
 }
 
 function apiHeaders(c) {
-  const now = new Date();
   let offset = "-05:00";
   try {
-    const mins = -now.getTimezoneOffset();
+    const mins = -new Date().getTimezoneOffset();
     const abs = Math.abs(mins);
     offset = (mins < 0 ? "-" : "+") + ("0" + Math.floor(abs / 60)).slice(-2) + ":" + ("0" + (abs % 60)).slice(-2);
   } catch (e) {}
-  const appid = (c && c.appid) || APPID;
   const h = {
     "User-Agent": UA,
     "Accept": "application/json, text/plain, */*",
@@ -117,7 +115,7 @@ function apiHeaders(c) {
     "platformid": "android",
     "devicemodel": "android",
     "deviceId": (c && c.device) || DEVICE,
-    "appid": appid,
+    "appid": (c && c.appid) || APPID,
     "versionCode": "80",
     "rnVersion": "2.13.0",
     "lang": en() ? "en" : "es",
@@ -179,8 +177,6 @@ function hayNavegador() {
   return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
 }
 
-/* ---------- rutas candidatas ---------- */
-
 function restoDe(path) {
   return String(path || "").replace(/^\/api\/v1/, "").replace(/^\/api/, "");
 }
@@ -225,6 +221,22 @@ async function guardarRuta(r) {
   try { await kino.storage.set("ruta", JSON.stringify(r)); } catch (e) {}
 }
 
+async function pingProxy(base) {
+  if (!base) return false;
+  if (proxyOkAt && Date.now() - proxyOkAt < 45000) return true;
+  reqs++;
+  try {
+    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA }, timeoutMs: 2500 });
+    if (!r.ok) return false;
+    const text = await bodyOf(r);
+    if (!/"status"\s*:\s*"ok"/.test(text)) return false;
+    proxyOkAt = Date.now();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function sondear() {
   const resto = "/movie/1726/servers";
   const c = await asegurarCred();
@@ -266,8 +278,6 @@ async function sondear() {
   return salida.join(" | ");
 }
 
-/* ---------- credenciales de la web ---------- */
-
 async function credenciales() {
   const crudo = await kino.storage.get("cred");
   if (!crudo) return null;
@@ -281,15 +291,13 @@ async function credenciales() {
 async function renovarCredenciales() {
   if (!hayNavegador()) return null;
   try {
-    const r = await kino.browser.page(SITIO, {
+    const opciones = {
       headers: { "User-Agent": NAV_UA, Accept: "text/html,application/xhtml+xml" },
       waitFor: true,
-      timeoutMs: 20000,
-      collect: {
-        cookies: ["cf_clearance", "__cf_bm"],
-        localStorage: ["token", "access_token", "auth_token", "appToken", "appid", "deviceId"]
-      }
-    });
+      timeoutMs: 20000
+    };
+    try { opciones.collect = { cookies: ["cf_clearance", "__cf_bm"], localStorage: ["token", "access_token", "auth_token", "appToken", "appid", "deviceId"] }; } catch (e) {}
+    const r = await kino.browser.page(SITIO, opciones);
     const cookies = aCookie(r && r.cookies);
     const ls = (r && r.localStorage) || {};
     const token = String(ls.token || ls.access_token || ls.auth_token || ls.appToken || "");
@@ -319,22 +327,6 @@ async function asegurarCred() {
   if (cred) return cred;
   cred = await renovarCredenciales();
   return cred;
-}
-
-async function pingProxy(base) {
-  if (!base) return false;
-  if (proxyOkAt && Date.now() - proxyOkAt < 45000) return true;
-  reqs++;
-  try {
-    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA }, timeoutMs: 2500 });
-    if (!r.ok) return false;
-    const text = await bodyOf(r);
-    if (!/"status"\s*:\s*"ok"/.test(text)) return false;
-    proxyOkAt = Date.now();
-    return true;
-  } catch (e) {
-    return false;
-  }
 }
 
 async function getText(url, headers) {
