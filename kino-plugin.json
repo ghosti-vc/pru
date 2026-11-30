@@ -1,8 +1,8 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.4.5",
-  "apiVersion": 9,
+  "version": "0.6.1",
+  "apiVersion": 13,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
@@ -28,8 +28,8 @@
     {
       "key": "estado",
       "type": "status",
-      "label": "Estado del proxy",
-      "labelEn": "Proxy status"
+      "label": "Estado de la conexión",
+      "labelEn": "Connection status"
     }
   ]
 }
