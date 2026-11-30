@@ -13,11 +13,6 @@
   "streamHosts": "any",
   "capabilities": ["search", "home", "details", "episodes", "resolve"],
   "settings": [
-    {
-      "key": "estado",
-      "type": "status",
-      "label": "Estado de la conexión",
-      "labelEn": "Connection status"
-    }
+    { "key": "estado", "type": "status", "label": "Estado de la conexión", "labelEn": "Connection status" }
   ]
 }
