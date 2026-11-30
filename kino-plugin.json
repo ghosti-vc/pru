@@ -1,18 +1,32 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.6.0",
-  "apiVersion": 8,
+  "version": "0.3.0",
+  "apiVersion": 9,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
-  "description": "Películas y series en español: catálogo de EpicTV y enlaces del servidor.",
-  "color": "#1E88E5",
-  "homepage": "https://github.com/ghosti-vc/pelismxl",
-  "hosts": ["playlatam.site", "187.127.21.89", "84.32.109.221", "api.entrada-sur.workers.dev"],
+  "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL. Necesita el proxy en Termux.",
+  "categories": ["movies", "series"],
+  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com"],
+  "fetchHosts": "any",
   "streamHosts": "any",
-  "capabilities": ["search", "home", "details", "episodes", "resolve"],
+  "capabilities": ["search", "home", "episodes", "resolve"],
   "settings": [
-    { "key": "estado", "type": "status", "label": "Estado de la conexión", "labelEn": "Connection status" }
+    {
+      "key": "estado",
+      "type": "status",
+      "label": "Estado del proxy",
+      "labelEn": "Proxy status"
+    },
+    {
+      "key": "proxy",
+      "type": "text",
+      "label": "Proxy en el celular",
+      "labelEn": "Proxy on the phone",
+      "default": "http://127.0.0.1:9223",
+      "hint": "Solo cámbialo si usas otra dirección",
+      "hintEn": "Change it only if you use another address"
+    }
   ]
 }
