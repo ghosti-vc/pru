@@ -1,24 +1,26 @@
 const UA = "okhttp/4.12.0";
 const NAV_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36";
-const APPID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
-const DEVICE = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
+const BASE = "https://prop.shiwaimov.com";
 const SITIO = "https://shiwaimov.com/";
-const API = ["https://prop.shiwaimov.com", "https://api.shiwaimov.com", "https://check.shiwaimov.com"];
 const IMG = "https://image.tmdb.org/t/p/w500";
 const M3U8 = "application/vnd.apple.mpegurl";
+const LLAVE_HEX = "e7af1ed7de1ffddd7bd3fe37ebdffde9ef3fe1ae39edfeb8";
+const CERT = "9381e4d77c1d42a3d02472331249bed8e76a8df6af7082214ea8fcfc30aa653d";
+const APARATO = "t0k0f1x0.d1m1r1.g1.j1";
+const APP_VERSION = "80";
+const PAIS = "CO";
 const MAX_SERVERS = 4;
 const MAX_SEASONS = 25;
 const MAX_EPISODES = 5000;
 const MAX_CANDIDATES = 4;
 const MAX_EMBED_DEPTH = 3;
 const MAX_REQUESTS = 45;
-const VIDA_CRED = 1800000;
+const VIDA_CRED = 1500000;
 
 let reqs = 0;
 let deadline = 0;
 let proxyOkAt = 0;
 let cred = null;
-let rutaMem = null;
 
 function log() {
   try { kino.log(Array.prototype.slice.call(arguments).join(" ")); } catch (e) {}
@@ -32,10 +34,6 @@ function tmdbLang() { return en() ? "en-US" : "es-ES"; }
 const MSG = {
   down: ["El servidor de MXL no responde ahora. Inténtalo más tarde.",
          "MXL is not answering right now. Try again later."],
-  noproxy: ["El servidor bloqueó la conexión. Escribe la dirección del proxy en la configuración.",
-            "The server blocked the connection. Type the proxy address in the settings."],
-  proxy: ["El proxy del celular no responde. Revísalo en Termux.",
-          "The phone proxy is not answering. Check it in Termux."],
   block: ["El servidor bloqueó la conexión. Inténtalo otra vez en un rato.",
           "The server blocked the connection. Try again in a while."],
   empty: ["Este título no tiene ningún servidor disponible.",
@@ -92,12 +90,17 @@ function proxyFailed(body) {
 
 function canSpend() { return reqs < MAX_REQUESTS && (!deadline || Date.now() < deadline); }
 
-function aCookie(c) {
-  if (!c) return "";
-  if (typeof c === "string") return c;
-  const partes = [];
-  for (const k in c) if (c[k]) partes.push(k + "=" + c[k]);
-  return partes.join("; ");
+function llaveCruda() {
+  let s = "";
+  for (let i = 0; i < LLAVE_HEX.length; i += 2) {
+    s += String.fromCharCode(parseInt(LLAVE_HEX.substr(i, 2), 16));
+  }
+  return s;
+}
+
+async function nuevoId() {
+  const h = await kino.crypto.hash("sha256", String(Date.now()) + ":" + String(Math.random()) + ":" + String(reqs));
+  return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20, 32);
 }
 
 function apiHeaders(c) {
@@ -114,16 +117,17 @@ function apiHeaders(c) {
     "clientType": "android_mxl",
     "platformid": "android",
     "devicemodel": "android",
-    "deviceId": (c && c.device) || DEVICE,
-    "appid": (c && c.appid) || APPID,
-    "versionCode": "80",
+    "versionCode": APP_VERSION,
     "rnVersion": "2.13.0",
     "lang": en() ? "en" : "es",
     "timezone": "GMT" + offset,
+    "X-Llave": (c && c.forma) ? c.forma : llaveCruda(),
+    "X-Aparato": (c && c.device) || "",
+    "X-App-Version": APP_VERSION,
     "Referer": SITIO,
     "Origin": "https://shiwaimov.com"
   };
-  if (c && c.token) h.token = c.token;
+  if (c && c.credencial) h["X-Cred"] = c.credencial;
   if (c && c.cookies) h.Cookie = c.cookies;
   return h;
 }
@@ -134,19 +138,6 @@ async function bodyOf(r) {
     if (t) return t;
   } catch (e) {}
   try { return JSON.stringify(await r.json()); } catch (e) { return ""; }
-}
-
-function jsonFromPage(html) {
-  let t = unescapeText(String(html || ""));
-  t = t.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
-       .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-  const i = t.indexOf("{");
-  const j = t.lastIndexOf("}");
-  if (i === -1 || j <= i) return null;
-  try {
-    const d = JSON.parse(t.slice(i, j + 1));
-    return d && typeof d === "object" ? d : null;
-  } catch (e) { return null; }
 }
 
 function jsonFromText(text) {
@@ -173,54 +164,6 @@ function proxyBase() {
   try { return normBase(kino.config.get("proxy")); } catch (e) { return ""; }
 }
 
-function hayNavegador() {
-  return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
-}
-
-function restoDe(path) {
-  return String(path || "").replace(/^\/api\/v1/, "").replace(/^\/api/, "");
-}
-
-function armar(host, prefijo, resto, conAppid, c) {
-  const appid = (c && c.appid) || APPID;
-  return host + prefijo + resto + (conAppid ? ("?appid=" + appid) : "");
-}
-
-function combos() {
-  return [
-    { h: API[0], p: "/api/v1", a: true },
-    { h: API[0], p: "/api/v1", a: false },
-    { h: API[1], p: "/api/v1", a: false },
-    { h: "https://shiwaimov.com", p: "/api/v1", a: false },
-    { h: API[0], p: "/api", a: false },
-    { h: "https://shiwaimov.com", p: "/api/v1", a: true },
-    { h: API[2], p: "/api/v1", a: false }
-  ];
-}
-
-function candidatas(path, c) {
-  const resto = restoDe(path);
-  const out = [];
-  const vistos = {};
-  if (rutaMem && rutaMem.h) {
-    const u = armar(rutaMem.h, rutaMem.p, resto, rutaMem.a, c);
-    vistos[u] = true;
-    out.push({ host: rutaMem.h, prefijo: rutaMem.p, appid: rutaMem.a, url: u });
-  }
-  for (const k of combos()) {
-    const u = armar(k.h, k.p, resto, k.a, c);
-    if (vistos[u]) continue;
-    vistos[u] = true;
-    out.push({ host: k.h, prefijo: k.p, appid: k.a, url: u });
-  }
-  return out;
-}
-
-async function guardarRuta(r) {
-  rutaMem = r;
-  try { await kino.storage.set("ruta", JSON.stringify(r)); } catch (e) {}
-}
-
 async function pingProxy(base) {
   if (!base) return false;
   if (proxyOkAt && Date.now() - proxyOkAt < 45000) return true;
@@ -237,200 +180,114 @@ async function pingProxy(base) {
   }
 }
 
-async function sondear() {
-  const resto = "/movie/1726/servers";
-  const c = await asegurarCred();
-  const base = proxyBase();
-  const salida = [];
+/* ---------- credencial ---------- */
 
-  const probar = async (t, porProxy) => {
-    if (!canSpend()) { salida.push("tiempo"); return false; }
-    reqs++;
-    let code = "red";
-    let texto = "";
-    try {
-      const destino = porProxy ? viaProxy(base, armar(t.h, t.p, resto, t.a, c)) : armar(t.h, t.p, resto, t.a, c);
-      const r = await kino.fetch(destino, { headers: apiHeaders(c), timeoutMs: 5000 });
-      code = String(r.status);
-      texto = await bodyOf(r);
-    } catch (e) {
-      code = (e && e.code) || "red";
-    }
-    const marca = blocked(texto) ? " bloq" : (/^\s*\{/.test(texto) ? " json" : "");
-    salida.push((porProxy ? "P:" : "") + t.h.replace(/^https:\/\//, "").slice(0, 12) + t.p + (t.a ? "+a" : "") + "=" + code + marca);
-    if (/^\s*\{/.test(texto) && !blocked(texto)) {
-      await guardarRuta({ h: t.h, p: t.p, a: t.a });
-      salida.push("ELEGIDA");
-      return true;
-    }
-    return false;
-  };
-
-  if (base && (await pingProxy(base))) {
-    const tres = combos().slice(0, 3);
-    for (const t of tres) {
-      if (await probar(t, true)) return salida.join(" | ");
-    }
-  }
-  for (const t of combos()) {
-    if (await probar(t, false)) return salida.join(" | ");
-  }
-  return salida.join(" | ");
-}
-
-async function credenciales() {
+async function credGuardada() {
   const crudo = await kino.storage.get("cred");
   if (!crudo) return null;
   try {
     const c = JSON.parse(crudo);
-    if (c && Date.now() - Number(c.t) < VIDA_CRED && (c.cookies || c.token)) return c;
+    if (c && c.credencial && Date.now() - Number(c.t) < VIDA_CRED) return c;
   } catch (e) {}
   return null;
 }
 
-async function renovarCredenciales() {
-  if (!hayNavegador()) return null;
-  try {
-    const opciones = {
-      headers: { "User-Agent": NAV_UA, Accept: "text/html,application/xhtml+xml" },
-      waitFor: true,
-      timeoutMs: 20000
-    };
-    try { opciones.collect = { cookies: ["cf_clearance", "__cf_bm"], localStorage: ["token", "access_token", "auth_token", "appToken", "appid", "deviceId"] }; } catch (e) {}
-    const r = await kino.browser.page(SITIO, opciones);
-    const cookies = aCookie(r && r.cookies);
-    const ls = (r && r.localStorage) || {};
-    const token = String(ls.token || ls.access_token || ls.auth_token || ls.appToken || "");
-    if (!cookies && !token) {
-      log("sin credenciales, pagina " + ((r && r.html) ? String(r.html).length + " bytes" : "vacia"));
-      return null;
-    }
-    const c = {
-      t: Date.now(),
-      cookies: cookies,
-      token: token,
-      appid: String(ls.appid || ""),
-      device: String(ls.deviceId || "")
-    };
-    await kino.storage.set("cred", JSON.stringify(c));
-    log("credenciales cookie=" + (cookies ? "si" : "no") + " token=" + (token ? "si" : "no"));
-    return c;
-  } catch (e) {
-    log("renovar falla " + ((e && e.code) || e));
-    return null;
+async function registrar() {
+  if (typeof kino.crypto.hmac !== "function") {
+    throw kino.error("unavailable", "sin hmac", { userMessage: "Actualiza Kino para conectar con MXL." });
   }
+  const id = await nuevoId();
+  const firma = await kino.crypto.hmac("sha256", llaveCruda(), id + APARATO + CERT);
+  const ruta = "/registrar?id=" + enc(id) + "&fs=" + firma + "&v=" + APP_VERSION +
+    "&red=wifi&m=" + enc(APARATO) + "&pa=" + PAIS;
+
+  const formas = [llaveCruda(), LLAVE_HEX, btoa(llaveCruda())];
+  for (let i = 0; i < formas.length; i++) {
+    const c = { t: Date.now(), device: id, forma: formas[i], credencial: "" };
+    let r = null;
+    try {
+      r = await kino.fetch(BASE + ruta, { headers: apiHeaders(c), timeoutMs: 9000 });
+    } catch (e) {
+      log("registrar red " + ((e && e.code) || e));
+      continue;
+    }
+    const texto = await bodyOf(r);
+    log("registrar forma " + i + " -> " + r.status + " " + String(texto).slice(0, 120));
+    if (blocked(texto)) continue;
+    if (!r.ok) continue;
+    const d = jsonFromText(texto);
+    const credencial = String((d && (d.credencial || d.token || d.cred)) || "");
+    if (!credencial) continue;
+    c.credencial = credencial;
+    try { await kino.storage.set("cred", JSON.stringify(c)); } catch (e) {}
+    return c;
+  }
+  return null;
 }
 
 async function asegurarCred() {
+  if (cred && cred.credencial) return cred;
+  cred = await credGuardada();
   if (cred) return cred;
-  cred = await credenciales();
-  if (cred) return cred;
-  cred = await renovarCredenciales();
+  cred = await registrar();
   return cred;
 }
 
-async function getText(url, headers) {
-  const h = headers || {};
-  const base = proxyBase();
-  if (base && canSpend() && (await pingProxy(base))) {
-    reqs++;
-    try {
-      const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
-      const text = await bodyOf(r);
-      if (r.ok && text && !proxyFailed(text) && !blocked(text)) return text;
-    } catch (e) {}
-  }
-  if (!canSpend()) return "";
-  reqs++;
-  try {
-    const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
-    const text = await bodyOf(r);
-    if (r.ok && text && !blocked(text)) return text;
-  } catch (e) {}
-  return "";
-}
+/* ---------- llamadas ---------- */
 
-async function porNavegador(url) {
-  reqs++;
-  const p = await kino.browser.page(url, {
-    headers: { "User-Agent": NAV_UA, Accept: "application/json, text/plain, */*", Referer: SITIO },
-    waitFor: true,
-    timeoutMs: 14000
-  });
-  const html = String((p && p.html) || "");
-  const data = jsonFromPage(html);
-  if (data) return data;
-  if (blocked(html)) return "bloqueado";
-  return p && p.status ? "pagina " + p.status : "pagina";
+function restos(path) {
+  const limpio = String(path || "").replace(/^\/api\/v1\/access-sentry/, "").replace(/^\/api\/v1/, "");
+  return [
+    "/api/v1/access-sentry" + limpio,
+    "/api/v1" + limpio,
+    limpio
+  ];
 }
 
 async function mxlJson(path) {
   await null;
   const c = await asegurarCred();
-  if (!rutaMem) {
-    try {
-      const g = await kino.storage.get("ruta");
-      if (g) rutaMem = JSON.parse(g);
-    } catch (e) {}
-  }
-  const lista = candidatas(path, c);
   const base = proxyBase();
+  const lista = restos(path);
   let last = "";
 
-  if (base && canSpend() && (await pingProxy(base))) {
-    for (let i = 0; i < lista.length && i < 3 && canSpend(); i++) {
+  for (const ruta of lista) {
+    if (!canSpend()) break;
+    const url = BASE + ruta;
+    if (base && (await pingProxy(base))) {
       reqs++;
       try {
-        const r = await kino.fetch(viaProxy(base, lista[i].url), { headers: apiHeaders(c), timeoutMs: 8000 });
+        const r = await kino.fetch(viaProxy(base, url), { headers: apiHeaders(c), timeoutMs: 8000 });
         const text = await bodyOf(r);
-        if (proxyFailed(text)) { last = "proxy"; continue; }
-        if (blocked(text)) { last = "bloqueado"; continue; }
-        if (!r.ok) { last = "http " + r.status; continue; }
-        const data = jsonFromText(text);
-        if (data) {
-          await guardarRuta({ h: lista[i].host, p: lista[i].prefijo, a: lista[i].appid });
-          return data;
+        if (!proxyFailed(text) && !blocked(text) && r.ok) {
+          const d = jsonFromText(text);
+          if (d) return d;
         }
-        last = "json";
-      } catch (e) {
-        last = (e && e.code) || "proxy";
-      }
+      } catch (e) {}
     }
-  }
-
-  for (let i = 0; i < lista.length && i < 4 && canSpend(); i++) {
+    if (!canSpend()) break;
     reqs++;
     try {
-      const r = await kino.fetch(lista[i].url, { headers: apiHeaders(c), timeoutMs: 6000 });
+      const r = await kino.fetch(url, { headers: apiHeaders(c), timeoutMs: 7000 });
       const text = await bodyOf(r);
       if (blocked(text)) { last = "bloqueado"; continue; }
-      if (!r.ok) { last = "http " + r.status; continue; }
-      const data = jsonFromText(text);
-      if (data) {
-        await guardarRuta({ h: lista[i].host, p: lista[i].prefijo, a: lista[i].appid });
-        return data;
+      if (r.status === 403 || r.status === 401) {
+        last = "http " + r.status;
+        await kino.storage.set("cred", "");
+        cred = await registrar();
+        continue;
       }
+      if (!r.ok) { last = "http " + r.status; continue; }
+      const d = jsonFromText(text);
+      if (d) return d;
       last = "json";
     } catch (e) {
       last = (e && e.code) || "red";
     }
   }
 
-  if (hayNavegador() && canSpend()) {
-    try {
-      const r = await porNavegador(lista[0].url);
-      if (r && typeof r === "object") { log("navegador ok", path); return r; }
-      last = String(r);
-      log("navegador sin paso", path, last);
-    } catch (e) {
-      last = (e && e.code) || "navegador";
-      log("navegador error", path, last);
-    }
-  }
-
   log("mxl sin respuesta", path, last, "peticiones", reqs);
   if (last === "bloqueado") throw kino.error("geo_blocked", "cf", { userMessage: pick(MSG.block) });
-  if (!base && !hayNavegador()) throw kino.error("auth_required", "sin proxy", { userMessage: pick(MSG.noproxy) });
   throw kino.error("unavailable", "mxl " + last, { userMessage: pick(MSG.down) });
 }
 
@@ -476,14 +333,23 @@ export async function settingsStatus() {
     sitio = String(r.status);
   } catch (e) {}
 
-  const c = await credenciales();
-  const credTxt = c ? ("cred " + (c.token ? "token " : "") + (c.cookies ? "cookie" : "")) : "sin cred";
-  const nav = hayNavegador() ? "nav si" : "nav no";
+  const c = await asegurarCred();
+  const credTxt = (c && c.credencial) ? "cred ok" : "sin cred";
   const base = proxyBase();
   const proxyTxt = base ? ((await pingProxy(base)) ? "proxy ok" : "proxy mal") : "sin proxy";
 
-  const res = await sondear();
-  return { estado: "sitio " + sitio + " · " + credTxt + " · " + nav + " · " + proxyTxt + " · " + res };
+  let home = "-";
+  if (c && c.credencial) {
+    try {
+      const r = await kino.fetch(BASE + "/api/v1/access-sentry/home/", { headers: apiHeaders(c), timeoutMs: 6000 });
+      const t = await bodyOf(r);
+      home = String(r.status) + (blocked(t) ? " bloq" : (/^\s*\{/.test(t) ? " json" : ""));
+    } catch (e) {
+      home = (e && e.code) || "red";
+    }
+  }
+
+  return { estado: "sitio " + sitio + " · " + credTxt + " · " + proxyTxt + " · home " + home };
 }
 
 export async function search(arg) {
@@ -611,6 +477,27 @@ async function validateM3u8(url, referer) {
   }
 }
 
+async function getText(url, headers) {
+  const h = headers || {};
+  const base = proxyBase();
+  if (base && canSpend() && (await pingProxy(base))) {
+    reqs++;
+    try {
+      const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
+      const text = await bodyOf(r);
+      if (r.ok && text && !proxyFailed(text) && !blocked(text)) return text;
+    } catch (e) {}
+  }
+  if (!canSpend()) return "";
+  reqs++;
+  try {
+    const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
+    const text = await bodyOf(r);
+    if (r.ok && text && !blocked(text)) return text;
+  } catch (e) {}
+  return "";
+}
+
 function urlsIn(text, ext) {
   const out = [];
   const re = new RegExp("https?://[^\"'\\s<>\\\\]+?\\." + ext + "[^\"'\\s<>\\\\]*", "gi");
@@ -696,13 +583,9 @@ export async function resolve(ref) {
   const ep = kind === "ep" ? parts[3] : "";
   const idxRaw = kind === "ep" ? parts[4] : parts[2];
 
-  let path;
-  if (kind === "mv") {
-    path = "/api/v1/movie/" + enc(id) + "/servers";
-  } else {
-    path = "/api/v1/tv/" + enc(id) + "/season/" + enc(sn) +
-      "/episode/" + enc(ep) + "/servers";
-  }
+  const path = kind === "mv"
+    ? "/movies/" + enc(id) + "/servers"
+    : "/series/" + enc(id) + "/seasons/" + enc(sn) + "/episodes/" + enc(ep) + "/servers";
 
   const data = await mxlJson(path);
   const raw = (data && data.servers) || [];
@@ -735,7 +618,7 @@ export async function resolve(ref) {
     alternatives.push({ label: list[i].name, ref: lazyRef(kind, id, sn, ep, i) });
   }
 
-  const origin = (/^https?:\/\/[^/]+/.exec(stream.url) || [])[0] || "https://prop.shiwaimov.com";
+  const origin = (/^https?:\/\/[^/]+/.exec(stream.url) || [])[0] || BASE;
   const out = {
     url: stream.url,
     mime: stream.mime,
