@@ -1,32 +1,35 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.3.0",
-  "apiVersion": 9,
+  "version": "0.4.3",
+  "apiVersion": 13,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
-  "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL. Necesita el proxy en Termux.",
+  "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL.",
+  "color": "#1E88E5",
+  "discoverable": true,
+  "homepage": "https://github.com/ghosti-vc/pelismxl",
   "categories": ["movies", "series"],
-  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com"],
+  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com", "image.tmdb.org"],
+  "browser": "pages",
   "fetchHosts": "any",
   "streamHosts": "any",
   "capabilities": ["search", "home", "episodes", "resolve"],
   "settings": [
     {
+      "key": "proxy",
+      "type": "url",
+      "label": "Dirección del proxy",
+      "labelEn": "Proxy address",
+      "hint": "http://192.168.1.67:9223",
+      "hintEn": "http://192.168.1.67:9223"
+    },
+    {
       "key": "estado",
       "type": "status",
       "label": "Estado del proxy",
       "labelEn": "Proxy status"
-    },
-    {
-      "key": "proxy",
-      "type": "text",
-      "label": "Proxy en el celular",
-      "labelEn": "Proxy on the phone",
-      "default": "http://127.0.0.1:9223",
-      "hint": "Solo cámbialo si usas otra dirección",
-      "hintEn": "Change it only if you use another address"
     }
   ]
 }
