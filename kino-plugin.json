@@ -1,28 +1,18 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.5.2",
-  "apiVersion": 13,
+  "version": "0.6.0",
+  "apiVersion": 8,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
-  "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL.",
+  "description": "Películas y series en español: catálogo de EpicTV y enlaces del servidor.",
   "color": "#1E88E5",
   "homepage": "https://github.com/ghosti-vc/pelismxl",
-  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com", "shiwaimov.com", "image.tmdb.org"],
-  "browser": "pages",
-  "fetchHosts": "any",
+  "hosts": ["playlatam.site", "187.127.21.89", "84.32.109.221", "api.entrada-sur.workers.dev"],
   "streamHosts": "any",
-  "capabilities": ["search", "home", "episodes", "resolve"],
+  "capabilities": ["search", "home", "details", "episodes", "resolve"],
   "settings": [
-    {
-      "key": "proxy",
-      "type": "url",
-      "label": "Dirección del proxy",
-      "labelEn": "Proxy address",
-      "hint": "http://192.168.1.67:9223",
-      "hintEn": "http://192.168.1.67:9223"
-    },
     {
       "key": "estado",
       "type": "status",
