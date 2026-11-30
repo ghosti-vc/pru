@@ -17,14 +17,6 @@
   "capabilities": ["search", "home", "episodes", "resolve"],
   "settings": [
     {
-      "key": "appid",
-      "type": "text",
-      "label": "appid",
-      "labelEn": "appid",
-      "hint": "el de la web; vacío = lo busco solo",
-      "hintEn": "the one from the site; empty = I look it up"
-    },
-    {
       "key": "proxy",
       "type": "url",
       "label": "Dirección del proxy",
