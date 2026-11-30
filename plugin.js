@@ -1,28 +1,22 @@
-// PelisMXL — plugin de Kino.
-// Catálogo por kino.tmdb (sin clave en el código). Enlaces por la API de MXL.
-// La API de MXL está detrás de un WAF de Cloudflare que solo deja pasar al
-// cliente de la app original. Se intenta imitar sus cabeceras (User-Agent
-// okhttp/4.12.0 y las de dispositivo); si aun así bloquea, se usa el proxy
-// OkHttp de Termux (formato /proxy/{dominio}/{ruta}).
-// El proxy corre en el mismo teléfono que Kino, así que se busca solo en
-// 127.0.0.1:9223 y no hace falta configurar nada.
-
 const UA = "okhttp/4.12.0";
 const APPID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
 const DEVICE = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
 const API = ["https://prop.shiwaimov.com", "https://api.shiwaimov.com", "https://check.shiwaimov.com"];
 const IMG = "https://image.tmdb.org/t/p/w500";
-const MAX_SERVERS = 6;
+const M3U8 = "application/vnd.apple.mpegurl";
+const MAX_SERVERS = 4;
 const MAX_SEASONS = 25;
 const MAX_EPISODES = 5000;
 const MAX_CANDIDATES = 4;
+const MAX_EMBED_DEPTH = 3;
+const MAX_REQUESTS = 45;
 
-const PX_KEY = "px";
-const PX_TTL = 600000;
-const PX_CANDIDATES = ["http://127.0.0.1:9223", "http://localhost:9223", "http://192.168.1.50:9223"];
+let reqs = 0;
+let deadline = 0;
+let proxyOkAt = 0;
 
 function log() {
-  try { kino.log.apply(null, arguments); } catch (e) {}
+  try { kino.log(Array.prototype.slice.call(arguments).join(" ")); } catch (e) {}
 }
 
 function en() { return String(kino.lang || "es-CO").toLowerCase().indexOf("en") === 0; }
@@ -32,15 +26,18 @@ function tmdbLang() { return en() ? "en-US" : "es-ES"; }
 const MSG = {
   down: ["El servidor de MXL no responde ahora. Inténtalo más tarde.",
          "MXL is not answering right now. Try again later."],
-  noproxy: ["Enciende el proxy en Termux y vuelve a intentar.",
-            "Start the proxy in Termux and try again."],
+  noproxy: ["El servidor bloqueó la conexión. Escribe la dirección del proxy en la configuración.",
+            "The server blocked the connection. Type the proxy address in the settings."],
   proxy: ["El proxy del celular no responde. Revísalo en Termux.",
           "The phone proxy is not answering. Check it in Termux."],
+  block: ["El servidor bloqueó la conexión. Inténtalo otra vez en un rato.",
+          "The server blocked the connection. Try again in a while."],
   empty: ["Este título no tiene ningún servidor disponible.",
-          "This title has no server available."]
+          "This title has no server available."],
+  tmdb: ["No pude cargar el catálogo. Revisa tu conexión.",
+         "Could not load the catalog. Check your connection."]
 };
 
-// Ids de género de TMDB a los géneros de Kino.
 const GENRES = {
   28: "accion", 12: "aventura", 16: "animacion", 35: "comedia", 80: "crimen",
   99: "documental", 18: "drama", 10751: "infantil", 14: "fantasia",
@@ -63,38 +60,44 @@ function cleanUrl(u) {
   if (!u) return "";
   return String(u).trim()
     .replace(/&amp;/g, "&")
-    .replace(/\\u0026/g, "&")
-    .replace(/\\\//g, "/");
+    .replace(/\\u0026/gi, "&")
+    .replace(/\\\//g, "/")
+    .replace(/^["'<]+|["'>]+$/g, "");
+}
+
+function unescapeText(t) {
+  return String(t || "")
+    .replace(/\\\//g, "/")
+    .replace(/\\u0026/gi, "&")
+    .replace(/&amp;/g, "&");
 }
 
 function isM3u8(u) { return /\.m3u8(?:[?#]|$)/i.test(u); }
 function isMp4(u) { return /\.mp4(?:[?#]|$)/i.test(u); }
 
 function blocked(body) {
-  return /blocked_resolve|you have been blocked|Attention Required|cf-error-details|cloudflare/i
-    .test(String(body || "").slice(0, 900));
+  return /blocked_resolve|you have been blocked|Attention Required|cf-error-details|cf-browser-verification|Just a moment\.\.\.|Enable JavaScript and cookies/i
+    .test(String(body || "").slice(0, 1200));
 }
 
 function proxyFailed(body) {
-  return /"(upstream_error|proxy_error)"/.test(String(body || "").slice(0, 200));
+  return /"(upstream_error|proxy_error|proxy_timeout)"/.test(String(body || "").slice(0, 300));
 }
 
-// Cabeceras calcadas del cliente de la app original.
+function canSpend() { return reqs < MAX_REQUESTS && (!deadline || Date.now() < deadline); }
+
 function apiHeaders() {
   const now = new Date();
-  let offset = "";
+  let offset = "-05:00";
   try {
     const mins = -now.getTimezoneOffset();
     const abs = Math.abs(mins);
     offset = (mins < 0 ? "-" : "+") + ("0" + Math.floor(abs / 60)).slice(-2) + ":" + ("0" + (abs % 60)).slice(-2);
-  } catch (e) {
-    offset = "-05:00";
-  }
+  } catch (e) {}
   return {
     "User-Agent": UA,
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-    "Content-Type": "application/json",
     "clientType": "android_mxl",
     "platformid": "android",
     "devicemodel": "android",
@@ -112,6 +115,28 @@ async function bodyOf(r) {
   try { return JSON.stringify(await r.json()); } catch (e) { return ""; }
 }
 
+function jsonFromPage(html) {
+  let t = unescapeText(String(html || ""));
+  t = t.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+       .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const i = t.indexOf("{");
+  const j = t.lastIndexOf("}");
+  if (i === -1 || j <= i) return null;
+  try {
+    const d = JSON.parse(t.slice(i, j + 1));
+    return d && typeof d === "object" ? d : null;
+  } catch (e) { return null; }
+}
+
+function jsonFromText(text) {
+  const t = unescapeText(String(text || "")).trim();
+  if (!t) return null;
+  try {
+    const d = JSON.parse(t);
+    return d && typeof d === "object" ? d : null;
+  } catch (e) { return null; }
+}
+
 function normBase(raw) {
   let s = String(raw || "").trim();
   if (!s) return "";
@@ -123,102 +148,112 @@ function viaProxy(base, url) {
   return base + "/proxy/" + String(url).replace(/^https?:\/\//, "");
 }
 
+function proxyBase() {
+  try { return normBase(kino.config.get("proxy")); } catch (e) { return ""; }
+}
+
+function hayNavegador() {
+  return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
+}
+
 async function pingProxy(base) {
+  if (!base) return false;
+  if (proxyOkAt && Date.now() - proxyOkAt < 45000) return true;
+  reqs++;
   try {
-    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA } });
+    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA }, timeoutMs: 2500 });
+    if (!r.ok) return false;
     const text = await bodyOf(r);
-    return r.ok && /"status"\s*:\s*"ok"/.test(text);
+    if (!/"status"\s*:\s*"ok"/.test(text)) return false;
+    proxyOkAt = Date.now();
+    return true;
   } catch (e) {
     return false;
   }
 }
 
-// Dirección del proxy: la del ajuste si la hay; si no, se busca uno que
-// responda y se recuerda por diez minutos.
-async function proxyBase() {
-  let raw = "";
-  try { raw = String(kino.config.get("proxy") || "").trim(); } catch (e) {}
-  if (raw) return normBase(raw);
-
-  try {
-    const kept = kino.storage.get(PX_KEY);
-    if (kept) return String(kept);
-  } catch (e) {}
-
-  for (let i = 0; i < PX_CANDIDATES.length; i++) {
-    if (await pingProxy(PX_CANDIDATES[i])) {
-      try { kino.storage.set(PX_KEY, PX_CANDIDATES[i], { ttlMs: PX_TTL }); } catch (e) {}
-      return PX_CANDIDATES[i];
-    }
+async function getText(url, headers) {
+  const h = headers || {};
+  if (canSpend()) {
+    reqs++;
+    try {
+      const r = await kino.fetch(url, { headers: h, timeoutMs: 9000 });
+      const text = await bodyOf(r);
+      if (r.ok && text && !blocked(text)) return text;
+    } catch (e) {}
   }
+  const base = proxyBase();
+  if (!base || !canSpend()) return "";
+  reqs++;
+  try {
+    const r = await kino.fetch(viaProxy(base, url), { headers: h, timeoutMs: 9000 });
+    const text = await bodyOf(r);
+    if (r.ok && text && !proxyFailed(text) && !blocked(text)) return text;
+  } catch (e) {}
   return "";
 }
 
-// Pide un texto: primero por el proxy, después directo.
-async function getText(url, headers) {
-  const h = headers || {};
-  const base = await proxyBase();
-  if (base) {
-    try {
-      const r = await kino.fetch(viaProxy(base, url), { headers: h });
-      const text = await bodyOf(r);
-      if (text && !proxyFailed(text)) return text;
-    } catch (e) {}
-  }
-  const r = await kino.fetch(url, { headers: h });
-  return bodyOf(r);
-}
-
-// Una ruta de la API de MXL, probando los tres hosts del servicio.
 async function mxlJson(path) {
+  await null;
   const sep = path.indexOf("?") === -1 ? "?" : "&";
   const full = path + sep + "appid=" + APPID;
-  const base = await proxyBase();
+  const base = proxyBase();
   let last = "";
-  let tried = 0;
-  let proxyOk = false;
 
-  for (let i = 0; i < API.length; i++) {
-    if (base) {
-      tried++;
+  if (hayNavegador()) {
+    for (let i = 0; i < API.length && canSpend(); i++) {
+      reqs++;
       try {
-        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders() });
-        const text = await bodyOf(r);
-        if (text && !proxyFailed(text) && !blocked(text)) {
-          proxyOk = true;
-          try {
-            const data = JSON.parse(text);
-            if (data) return data;
-            last = "vacío";
-          } catch (e) { last = "json"; }
-        } else {
-          last = proxyFailed(text) ? "proxy" : "bloqueado";
-        }
+        const p = await kino.browser.page(API[i] + full, { timeoutMs: 12000 });
+        const html = String((p && p.html) || "");
+        if (blocked(html)) { last = "bloqueado"; continue; }
+        const data = jsonFromPage(html);
+        if (data) return data;
+        last = p && p.status ? "pagina " + p.status : "pagina";
       } catch (e) {
-        last = "proxy";
+        last = (e && e.code) || "navegador";
+        if (last === "rate_limited") break;
       }
     }
-    tried++;
+    if (last === "bloqueado" || last === "navegador") log("navegador sin paso", path, last);
+  }
+
+  if (base && canSpend() && (await pingProxy(base))) {
+    for (let i = 0; i < API.length && canSpend(); i++) {
+      reqs++;
+      try {
+        const r = await kino.fetch(viaProxy(base, API[i] + full), { headers: apiHeaders(), timeoutMs: 9000 });
+        const text = await bodyOf(r);
+        if (proxyFailed(text)) { last = "proxy"; continue; }
+        if (blocked(text)) { last = "bloqueado"; continue; }
+        if (!r.ok) { last = "http " + r.status; continue; }
+        const data = jsonFromText(text);
+        if (data) return data;
+        last = "json";
+      } catch (e) {
+        last = (e && e.code) || "proxy";
+      }
+    }
+  }
+
+  for (let i = 0; i < API.length && canSpend(); i++) {
+    reqs++;
     try {
-      const r = await kino.fetch(API[i] + full, { headers: apiHeaders() });
+      const r = await kino.fetch(API[i] + full, { headers: apiHeaders(), timeoutMs: 9000 });
       const text = await bodyOf(r);
       if (blocked(text)) { last = "bloqueado"; continue; }
       if (!r.ok) { last = "http " + r.status; continue; }
-      try {
-        const data = JSON.parse(text);
-        if (data) return data;
-        last = "vacío";
-      } catch (e) { last = "json"; }
+      const data = jsonFromText(text);
+      if (data) return data;
+      last = "json";
     } catch (e) {
       last = (e && e.code) || "red";
     }
   }
 
-  log("mxl sin respuesta", path, last, "proxy", base ? base : "no", "intentos", tried);
-  if (!base) throw kino.error("unavailable", "mxl sin proxy", { userMessage: pick(MSG.noproxy) });
-  if (last === "proxy" || !proxyOk) {
-    throw kino.error("unavailable", "mxl proxy", { userMessage: pick(MSG.proxy) });
-  }
+  log("mxl sin respuesta", path, last, "peticiones", reqs);
+  if (last === "bloqueado") throw kino.error("geo_blocked", "cf", { userMessage: pick(MSG.block) });
+  if (!base && !hayNavegador()) throw kino.error("auth_required", "sin proxy", { userMessage: pick(MSG.noproxy) });
   throw kino.error("unavailable", "mxl " + last, { userMessage: pick(MSG.down) });
 }
 
@@ -230,7 +265,7 @@ async function tmdb(path, params) {
 }
 
 function toItem(r, kind) {
-  const title = String(r.title || r.name || "Sin título").slice(0, 200);
+  const title = String(r.title || r.name || "Sin titulo").slice(0, 200);
   const year = String(r.release_date || r.first_air_date || "").slice(0, 4);
   const series = kind === "series";
   const item = {
@@ -251,37 +286,33 @@ function toItem(r, kind) {
   return item;
 }
 
-// ---------------------------------------------------------- estado del ajuste
-
 export async function settingsStatus() {
-  let raw = "";
-  try { raw = String(kino.config.get("proxy") || "").trim(); } catch (e) {}
-  const base = raw ? normBase(raw) : await proxyBase();
-  if (!base) return { estado: "No encuentro el proxy. Arráncalo en Termux." };
-  try {
-    const r = await kino.fetch(base + "/health", { headers: { "User-Agent": UA } });
-    const text = await bodyOf(r);
-    if (r.ok && /"status"\s*:\s*"ok"/.test(text)) return { estado: "Proxy conectado en " + base };
-    return { estado: "El proxy responde, pero no como se espera." };
-  } catch (e) {
-    return { estado: "El proxy no responde en " + base };
-  }
+  await null;
+  reqs = 0;
+  deadline = Date.now() + 6000;
+  proxyOkAt = 0;
+  const base = proxyBase();
+  const nav = hayNavegador() ? "navegador disponible" : "sin navegador";
+  if (!base) return { estado: "Sin proxy: " + nav + ". El servidor puede bloquear." };
+  if (await pingProxy(base)) return { estado: "Proxy conectado en " + base };
+  return { estado: "El proxy no responde en " + base };
 }
 
-// ---------------------------------------------------------------- búsqueda
-
 export async function search(query) {
+  await null;
+  reqs = 0;
+  deadline = Date.now() + 12000;
   const q = String((query && query.q) || "").trim();
   if (!q) return [];
   let data;
   try {
-    data = await tmdb("/search/multi", { query: q, include_adult: "false" });
+    data = await tmdb("/search/multi", { query: q, include_adult: false });
   } catch (e) {
-    throw kino.error("unavailable", "tmdb search", { userMessage: pick(MSG.down) });
+    throw kino.error("unavailable", "tmdb search", { userMessage: pick(MSG.tmdb) });
   }
   const out = [];
   const results = (data && data.results) || [];
-  for (let i = 0; i < results.length && out.length < 60; i++) {
+  for (let i = 0; i < results.length && out.length < 100; i++) {
     const r = results[i];
     if (r.media_type === "movie") out.push(toItem(r, "movie"));
     else if (r.media_type === "tv") out.push(toItem(r, "series"));
@@ -289,17 +320,18 @@ export async function search(query) {
   return out;
 }
 
-// -------------------------------------------------------------------- Home
-
 const ROWS = [
-  { id: "trending", path: "/trending/all/week", genre: null, title: ["Tendencias", "Trending"] },
-  { id: "movies", path: "/movie/popular", genre: "peliculas", title: ["Películas populares", "Popular movies"] },
+  { id: "trending", path: "/trending/all/week", genre: "peliculas", title: ["Tendencias", "Trending"] },
+  { id: "movies", path: "/movie/popular", genre: "peliculas", title: ["Peliculas populares", "Popular movies"] },
   { id: "series", path: "/tv/popular", genre: "series", title: ["Series populares", "Popular series"] },
   { id: "top", path: "/movie/top_rated", genre: "peliculas", title: ["Mejor calificadas", "Top rated"] },
   { id: "airing", path: "/tv/on_the_air", genre: "series", title: ["Series al aire", "On the air"] }
 ];
 
 export async function home() {
+  await null;
+  reqs = 0;
+  deadline = Date.now() + 12000;
   const out = [];
   for (let i = 0; i < ROWS.length; i++) {
     const row = ROWS[i];
@@ -307,7 +339,7 @@ export async function home() {
       const data = await tmdb(row.path, {});
       const items = [];
       const results = (data && data.results) || [];
-      for (let j = 0; j < results.length && items.length < 30; j++) {
+      for (let j = 0; j < results.length && items.length < 60; j++) {
         const r = results[j];
         let kind = null;
         if (row.id === "trending") {
@@ -318,21 +350,19 @@ export async function home() {
         if (kind) items.push(toItem(r, kind));
       }
       if (!items.length) continue;
-      const node = { id: row.id, title: pick(row.title), items: items };
-      if (row.genre) node.genre = row.genre;
-      out.push(node);
+      out.push({ id: row.id, title: pick(row.title), genre: row.genre, items: items });
     } catch (e) {
       log("fila", row.id, (e && e.message) || e);
     }
   }
-  if (!out.length) throw kino.error("unavailable", "home vacía", { userMessage: pick(MSG.down) });
+  if (!out.length) throw kino.error("unavailable", "home vacia", { userMessage: pick(MSG.tmdb) });
   return out;
 }
 
-// --------------------------------------------------------------- episodios
-
 export async function episodes(ref) {
   await null;
+  reqs = 0;
+  deadline = Date.now() + 12000;
   const parts = String(ref || "").split(":");
   const id = Number(parts[1]);
   if (!id) throw kino.error("not_found", "ref de serie");
@@ -374,14 +404,13 @@ export async function episodes(ref) {
   if (!out.length) throw kino.error("not_found", "sin episodios");
   return {
     series: {
+      ref: "tv:" + id,
       title: String(show.name || "Serie").slice(0, 200),
       poster: show.poster_path ? IMG + show.poster_path : undefined
     },
     episodes: out
   };
 }
-
-// ---------------------------------------------------------------- resolver
 
 async function validateM3u8(url, referer) {
   try {
@@ -394,71 +423,58 @@ async function validateM3u8(url, referer) {
   }
 }
 
-function m3u8In(text) {
+function urlsIn(text, ext) {
   const out = [];
-  const re = /https?:\/\/[^"'\s<>\\]+?\.m3u8[^"'\s<>\\]*/gi;
+  const re = new RegExp("https?://[^\"'\\s<>\\\\]+?\\." + ext + "[^\"'\\s<>\\\\]*", "gi");
   let m;
   while ((m = re.exec(text)) !== null) {
-    if (out.indexOf(m[0]) === -1) out.push(m[0]);
+    const u = cleanUrl(m[0]);
+    if (u && out.indexOf(u) === -1) out.push(u);
     if (out.length >= MAX_CANDIDATES) break;
   }
   return out;
 }
 
-function mp4In(text) {
-  const out = [];
-  const re = /https?:\/\/[^"'\s<>\\]+?\.mp4[^"'\s<>\\]*/gi;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    if (out.indexOf(m[0]) === -1) out.push(m[0]);
-    if (out.length >= MAX_CANDIDATES) break;
-  }
-  return out;
-}
+function m3u8In(text) { return urlsIn(text, "m3u8"); }
+function mp4In(text) { return urlsIn(text, "mp4"); }
 
-// Un servidor de MXL: manifiesto directo, archivo directo o página intermedia con el enlace dentro.
-async function playable(url) {
+async function playable(url, depth) {
+  const d = depth || 0;
   const u = cleanUrl(url);
   if (!u) return null;
-  if (isM3u8(u)) {
-    return (await validateM3u8(u)) ? { url: u, mime: "application/vnd.apple.mpegurl" } : null;
-  }
+  if (isM3u8(u)) return (await validateM3u8(u)) ? { url: u, mime: M3U8 } : null;
   if (isMp4(u)) return { url: u, mime: "video/mp4" };
+  if (d >= MAX_EMBED_DEPTH || !canSpend()) return null;
 
   let origin = u;
   const m = /^https?:\/\/[^/]+/.exec(u);
   if (m) origin = m[0];
 
-  let text = "";
-  try {
-    text = await getText(u, {
-      "User-Agent": UA, "Referer": origin + "/", "Origin": origin, "Accept": "*/*"
-    });
-  } catch (e) {
-    return null;
-  }
+  const text = await getText(u, { "User-Agent": UA, "Referer": origin + "/", "Origin": origin, "Accept": "*/*" });
   if (!text) return null;
-  if (text.indexOf("#EXTM3U") !== -1) return { url: u, mime: "application/vnd.apple.mpegurl" };
   if (blocked(text)) return null;
 
-  let json = null;
-  try { json = JSON.parse(text); } catch (e) {}
-  const flat = json ? JSON.stringify(json) : text;
+  const flat = unescapeText(text);
+  if (flat.indexOf("#EXTM3U") !== -1) return { url: u, mime: M3U8 };
 
-  const lists = m3u8In(flat);
-  for (let i = 0; i < lists.length; i++) {
-    if (await validateM3u8(lists[i], u)) return { url: lists[i], mime: "application/vnd.apple.mpegurl" };
+  let json = null;
+  try { json = JSON.parse(flat); } catch (e) {}
+  const hay = json ? JSON.stringify(json) : flat;
+
+  const lists = m3u8In(hay);
+  for (let i = 0; i < lists.length && canSpend(); i++) {
+    if (await validateM3u8(lists[i], u)) return { url: lists[i], mime: M3U8 };
   }
-  const files = mp4In(flat);
+  const files = mp4In(hay);
   if (files.length) return { url: files[0], mime: "video/mp4" };
 
   const iframe = /<iframe[^>]+src=["']([^"']+)["']/i.exec(text);
   if (iframe && iframe[1]) {
     let embed = cleanUrl(iframe[1]);
-    if (embed.indexOf("http") !== 0) {
+    if (!/^https?:\/\//i.test(embed)) {
       embed = origin + (embed.charAt(0) === "/" ? "" : "/") + embed;
     }
-    return playable(embed);
+    return playable(embed, d + 1);
   }
   return null;
 }
@@ -471,15 +487,34 @@ function lazyRef(kind, id, sn, ep, index) {
 
 export async function resolve(ref) {
   await null;
+  reqs = 0;
+  deadline = Date.now() + 15000;
   const parts = String(ref || "").split(":");
   const kind = parts[0];
+
+  if (kind === "tv") {
+    const data = await episodes(ref);
+    const first = data && data.episodes && data.episodes[0];
+    if (!first) throw kino.error("not_found", "serie sin episodios", { userMessage: pick(MSG.empty) });
+    reqs = 0;
+    deadline = Date.now() + 15000;
+    return resolve(first.ref);
+  }
+
   const id = parts[1];
   if (!id || (kind !== "mv" && kind !== "ep")) throw kino.error("not_found", "ref");
 
+  const sn = kind === "ep" ? parts[2] : "";
+  const ep = kind === "ep" ? parts[3] : "";
+  const idxRaw = kind === "ep" ? parts[4] : parts[2];
+
   let path;
-  if (kind === "mv") path = "/api/v1/movie/" + encodeURIComponent(id) + "/servers";
-  else path = "/api/v1/tv/" + encodeURIComponent(id) + "/season/" + encodeURIComponent(parts[2]) +
-    "/episode/" + encodeURIComponent(parts[3]) + "/servers";
+  if (kind === "mv") {
+    path = "/api/v1/movie/" + encodeURIComponent(id) + "/servers";
+  } else {
+    path = "/api/v1/tv/" + encodeURIComponent(id) + "/season/" + encodeURIComponent(sn) +
+      "/episode/" + encodeURIComponent(ep) + "/servers";
+  }
 
   const data = await mxlJson(path);
   const raw = (data && data.servers) || [];
@@ -492,15 +527,15 @@ export async function resolve(ref) {
   }
   if (!list.length) throw kino.error("not_found", "sin servidores", { userMessage: pick(MSG.empty) });
 
-  const index = Number(parts.length > (kind === "ep" ? 4 : 2) ? parts[kind === "ep" ? 4 : 2] : 0) || 0;
+  const index = Number(idxRaw || 0) || 0;
   const order = [];
   if (list[index]) order.push(index);
   for (let i = 0; i < list.length; i++) if (i !== index) order.push(i);
 
   let stream = null;
   let used = -1;
-  for (let i = 0; i < order.length && !stream; i++) {
-    const found = await playable(list[order[i]].url);
+  for (let i = 0; i < order.length && !stream && canSpend(); i++) {
+    const found = await playable(list[order[i]].url, 0);
     if (found) { stream = found; used = order[i]; }
     else log("servidor sin enlace", list[order[i]].name);
   }
@@ -509,16 +544,15 @@ export async function resolve(ref) {
   const alternatives = [];
   for (let i = 0; i < list.length && alternatives.length < 8; i++) {
     if (i === used) continue;
-    alternatives.push({
-      label: list[i].name,
-      ref: lazyRef(kind, id, parts[2], parts[3], i)
-    });
+    alternatives.push({ label: list[i].name, ref: lazyRef(kind, id, sn, ep, i) });
   }
 
-  const out = { url: stream.url, mime: stream.mime };
-  if (stream.mime === "application/vnd.apple.mpegurl") {
-    out.headers = { "User-Agent": UA, "Referer": "https://prop.shiwaimov.com/" };
-  }
+  const origin = (/^https?:\/\/[^/]+/.exec(stream.url) || [])[0] || "https://prop.shiwaimov.com";
+  const out = {
+    url: stream.url,
+    mime: stream.mime,
+    headers: { "User-Agent": UA, "Referer": origin + "/" }
+  };
   if (alternatives.length) out.alternatives = alternatives;
   return out;
 }
