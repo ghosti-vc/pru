@@ -1,7 +1,5 @@
 const UA = "okhttp/4.12.0";
-const UA_NAV = "Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const BASE = "https://prop.shiwaimov.com";
-const SITIO = "https://shiwaimov.com/";
 const APPID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
 const IMG = "https://image.tmdb.org/t/p/w500";
 const M3U8 = "application/vnd.apple.mpegurl";
@@ -38,8 +36,10 @@ function tmdbLang() { return en() ? "en-US" : "es-ES"; }
 const MSG = {
   down: ["El servidor de MXL no responde ahora. Inténtalo más tarde.",
          "MXL is not answering right now. Try again later."],
-  block: ["El servidor bloqueó la conexión. Inténtalo otra vez en un rato.",
-          "The server blocked the connection. Try again in a while."],
+  block: ["MXL bloqueó la conexión. Abre el proxy de Termux y escríbelo en Configurar.",
+          "MXL blocked the connection. Start the Termux proxy and type it in Settings."],
+  proxy: ["No puedo llegar al proxy de Termux. Revisa que siga corriendo y que estés en el wifi.",
+          "Cannot reach the Termux proxy. Check it is still running and you are on wifi."],
   empty: ["Este título no tiene ningún servidor disponible.",
           "This title has no server available."],
   tmdb: ["No pude cargar el catálogo. Revisa tu conexión.",
@@ -156,7 +156,7 @@ async function nuevoId() {
   return h.slice(0, 8);
 }
 
-/* ---------- proxy opcional del celular ---------- */
+/* ---------- proxy del celular ---------- */
 
 async function proxyGuardado() {
   try {
@@ -216,8 +216,6 @@ function hayNavegador() {
   return typeof kino.browser === "object" && kino.browser && typeof kino.browser.page === "function";
 }
 
-/* ---------- una sola página oculta por llamada ---------- */
-
 async function porPaginaUna(url) {
   if (!hayNavegador() || browserUsado || !canSpend()) return null;
   browserUsado = true;
@@ -230,14 +228,14 @@ async function porPaginaUna(url) {
     const html = String((p && p.html) || "");
     const d = jsonFromPage(html);
     if (d) { log("pagina ok"); return { estado: "ok", data: d }; }
-    log("pagina sin json " + html.slice(0, 80));
+    log("pagina sin json");
   } catch (e) {
     log("pagina -> " + ((e && e.code) || e));
   }
   return null;
 }
 
-/* ---------- petición: fetch primero, siempre ---------- */
+/* ---------- petición ---------- */
 
 async function pedir(url, c) {
   if (!canSpend()) return { estado: "limite" };
@@ -263,7 +261,7 @@ async function pedir(url, c) {
   }
 }
 
-/* ---------- registro (solo si el API pide credencial) ---------- */
+/* ---------- registro ---------- */
 
 async function registrar() {
   if (typeof kino.crypto.hmac !== "function") return null;
@@ -346,20 +344,24 @@ async function getText(url, headers) {
 
 function rutas(path) {
   const limpio = String(path || "").replace(/^\/api\/v1\/access-sentry/, "").replace(/^\/api\/v1/, "");
-  return ["/api/v1" + limpio, "/api/v1/access-sentry" + limpio, limpio];
+  return ["/api/v1" + limpio, "/api/v1/access-sentry" + limpio];
 }
 
 async function objetivos(path) {
-  const rutas3 = rutas(path);
+  const rutas2 = rutas(path);
   const proxy = await proxyGuardado();
-  const out = [];
   if (proxy) {
-    for (let i = 0; i < rutas3.length; i++) {
-      out.push(proxy + "/proxy/prop.shiwaimov.com" + conAppid(rutas3[i]));
-    }
+    return [
+      proxy + "/proxy/prop.shiwaimov.com" + conAppid(rutas2[0]),
+      proxy + "/proxy/api.shiwaimov.com" + conAppid(rutas2[0]),
+      proxy + "/proxy/prop.shiwaimov.com" + conAppid(rutas2[1])
+    ];
   }
-  for (let i = 0; i < rutas3.length; i++) out.push(BASE + conAppid(rutas3[i]));
-  return out;
+  return [
+    BASE + conAppid(rutas2[0]),
+    BASE + conAppid(rutas2[1]),
+    "https://api.shiwaimov.com" + conAppid(rutas2[0])
+  ];
 }
 
 async function mxlJson(path) {
@@ -367,6 +369,7 @@ async function mxlJson(path) {
   const hit = await cacheGet(path);
   if (hit) { log("cache", path); return hit; }
 
+  const proxy = await proxyGuardado();
   let c = await asegurarCred();
   let ultimo = "";
   let bloqueado = false;
@@ -386,7 +389,7 @@ async function mxlJson(path) {
       }
       continue;
     }
-    if (res.estado === "bloqueado") { bloqueado = true; break; }
+    if (res.estado === "bloqueado" && !proxy) { bloqueado = true; break; }
   }
 
   if (bloqueado) {
@@ -394,7 +397,10 @@ async function mxlJson(path) {
     if (porNavegador && porNavegador.estado === "ok") { await cachePut(path, porNavegador.data); return porNavegador.data; }
   }
 
-  log("mxl sin respuesta", path, ultimo, "peticiones", reqs);
+  log("mxl sin respuesta", path, ultimo, "proxy", proxy ? "si" : "no", "peticiones", reqs);
+  if (proxy && (ultimo === "red" || ultimo === "bloqueado")) {
+    throw kino.error("unavailable", "proxy " + ultimo, { userMessage: pick(MSG.proxy) });
+  }
   if (bloqueado) throw kino.error("unavailable", "cf", { userMessage: pick(MSG.block) });
   throw kino.error("unavailable", "mxl " + ultimo, { userMessage: pick(MSG.down) });
 }
