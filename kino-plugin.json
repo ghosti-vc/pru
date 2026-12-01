@@ -1,7 +1,7 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "apiVersion": 13,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -17,7 +17,19 @@
   "streamHosts": "any",
   "capabilities": ["search", "home", "episodes", "resolve"],
   "settings": [
-    { "key": "proxy", "type": "url", "label": "Proxy en el celular (Termux, puerto 9223)", "labelEn": "Phone proxy (Termux, port 9223)" },
-    { "key": "estado", "type": "status", "label": "Estado de la conexión", "labelEn": "Connection status" }
+    {
+      "key": "proxy",
+      "type": "url",
+      "label": "Proxy de Termux (puerto 9223)",
+      "labelEn": "Termux proxy (port 9223)",
+      "hint": "http://192.168.1.50:9223",
+      "required": true
+    },
+    {
+      "key": "estado",
+      "type": "status",
+      "label": "Estado de la conexión",
+      "labelEn": "Connection status"
+    }
   ]
 }
