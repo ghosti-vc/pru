@@ -1,7 +1,7 @@
 {
   "id": "pelismxl",
   "name": "PelisMXL",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "apiVersion": 13,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -17,11 +17,7 @@
   "streamHosts": "any",
   "capabilities": ["search", "home", "episodes", "resolve"],
   "settings": [
-    {
-      "key": "estado",
-      "type": "status",
-      "label": "Estado de la conexión",
-      "labelEn": "Connection status"
-    }
+    { "key": "proxy", "type": "url", "label": "Proxy en el celular (opcional)", "labelEn": "Phone proxy (optional)" },
+    { "key": "estado", "type": "status", "label": "Estado de la conexión", "labelEn": "Connection status" }
   ]
 }
