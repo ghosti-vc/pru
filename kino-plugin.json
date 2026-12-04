@@ -10,5 +10,5 @@
   "categories": ["movies"],
   "hosts": ["api.shiwaimov.com", "prop.shiwaimov.com", "api.mxl-apps.io"],
   "fetchHosts": "any",
-  "capabilities": ["home"]
+  "capabilities": ["search", "home", "resolve"]
 }
