@@ -7,26 +7,26 @@ const URLS = [
   "https://api.mxl-apps.io/api/movies/?server=videovard"
 ];
 
-function item(id, title, ov) {
-  return { id: id, ref: id, kind: "movie", title: title, overview: ov, poster: POSTER, year: "2026" };
-}
-
 export async function home() {
-  kino.log("diag: arranque");
   const items = [];
-  for (const u of URLS) {
+  for (let i = 0; i < URLS.length; i++) {
+    const u = URLS[i];
+    const id = "i" + i;
     const corto = u.replace(/^https:\/\//, "").slice(0, 34);
+    let title;
+    let ov;
     try {
       const r = await kino.fetch(u, { headers: { "User-Agent": UA, "Accept": "*/*" } });
       let t = "";
       try { t = await r.text(); } catch (e) { t = "sin cuerpo"; }
-      kino.log("diag", corto, r.status, t.slice(0, 80));
-      items.push(item(u, r.status + " · " + corto, t.slice(0, 400)));
+      title = r.status + " · " + corto;
+      ov = t.slice(0, 400);
     } catch (e) {
       const msg = String((e && (e.code || e.message)) || e);
-      kino.log("diag fallo", corto, msg);
-      items.push(item(u, "ERR " + msg + " · " + corto, msg));
+      title = "ERR " + msg + " · " + corto;
+      ov = msg;
     }
+    items.push({ id: id, ref: id, kind: "movie", title: title, overview: ov, poster: POSTER, year: "2026" });
   }
   return [{ id: "d", title: "Diagnóstico", items: items }];
 }
