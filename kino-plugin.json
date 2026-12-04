@@ -1,32 +1,14 @@
 {
-  "id": "pelismxl",
-  "name": "PelisMXL",
-  "version": "0.3.0",
+  "id": "diagmxl",
+  "name": "Diag MXL",
+  "version": "0.0.1",
   "apiVersion": 9,
   "entry": "plugin.js",
   "icon": "icon.png",
   "author": "ghosti-vc",
-  "description": "Películas y series en español: catálogo de TMDB y enlaces de MXL. Necesita el proxy en Termux.",
-  "categories": ["movies", "series"],
-  "hosts": ["prop.shiwaimov.com", "api.shiwaimov.com", "check.shiwaimov.com"],
+  "description": "Prueba de acceso a los hosts de MXL.",
+  "categories": ["movies"],
+  "hosts": ["api.shiwaimov.com", "prop.shiwaimov.com", "api.mxl-apps.io"],
   "fetchHosts": "any",
-  "streamHosts": "any",
-  "capabilities": ["search", "home", "episodes", "resolve"],
-  "settings": [
-    {
-      "key": "estado",
-      "type": "status",
-      "label": "Estado del proxy",
-      "labelEn": "Proxy status"
-    },
-    {
-      "key": "proxy",
-      "type": "text",
-      "label": "Proxy en el celular",
-      "labelEn": "Proxy on the phone",
-      "default": "http://127.0.0.1:9223",
-      "hint": "Solo cámbialo si usas otra dirección",
-      "hintEn": "Change it only if you use another address"
-    }
-  ]
+  "capabilities": ["home"]
 }
