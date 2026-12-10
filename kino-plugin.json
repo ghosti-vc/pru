@@ -1,15 +1,26 @@
-
 {
-  "id": "diagmxl",
-  "name": "Diag MXL",
-  "version": "0.0.3",
-  "apiVersion": 9,
+  "id": "epic-plus",
+  "name": "Epic+",
+  "version": "1.3.0",
+  "apiVersion": 6,
   "entry": "plugin.js",
-  "icon": "icon.png",
-  "author": "ghosti-vc",
-  "description": "Prueba de acceso a los hosts de MXL.",
-  "categories": ["movies"],
-  "hosts": ["api.shiwaimov.com", "prop.shiwaimov.com", "api.mxl-apps.io"],
+  "description": "Películas y series de Epic+, con su catálogo y sus reproductores.",
+  "author": "Ghosti-vc",
+  "hosts": [
+    "playlatam.site",
+    "api.entrada-sur.workers.dev"
+  ],
+  "streamHosts": "any",
   "fetchHosts": "any",
-  "capabilities": ["search", "home", "resolve"]
+  "capabilities": [
+    "home",
+    "search",
+    "episodes",
+    "resolve",
+    "channels"
+  ],
+  "secrets": {
+    "llave": "kino-sealed:v1:d-5qJRQOXql-5i0K92cuRa8Xk_Mk_JKpacYTXZXTnXk4wkdvhS4XCxALqWDu6TrVENpipm1-R5khljmDelSbXxDBHB4VT_2TZen6jS37juxoL1zJNxr05qc9JJU"
+  },
+  "liveStreamHosts": "any"
 }
