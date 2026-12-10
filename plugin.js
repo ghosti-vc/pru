@@ -5,7 +5,7 @@ const HLS = "application/vnd.apple.mpegurl";
 const enc = encodeURIComponent;
 
 function llave() {
-  return kino.secret("llave");
+  return "7hA4oMy1vmGSFJjbrAWx-xneFQEY_PAq";
 }
 
 const get = async (k) => { try { return await kino.storage.get(k); } catch (e) { return null; } };
