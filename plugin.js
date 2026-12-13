@@ -295,12 +295,48 @@ export async function resolve(ref) {
       ep = "1";
     } catch (e) {}
   }
-  const p = await call("GET", "/wefeed-tv-bff/subject/play-info/v2",
-    { subjectId: id, se: se, ep: ep, vipLevel: "2" }, null, s);
-  const r = pickStream(p);
-  const url = r && (r.url || r);
-  if (!url) throw kino.error("unavailable", "MovieBox no entregó el enlace");
-  const mime = /\.mpd(\?|$)/i.test(url) ? "application/dash+xml" : "video/mp4";
+  const pedir = (ruta, extra) => call("GET", ruta,
+    Object.assign({ subjectId: id, se: se, ep: ep, vipLevel: "2" }, extra || {}), null, s);
+  const buscar = (o) => {
+    const urls = [];
+    (function walk(x, d, key) {
+      if (!x || d > 7) return;
+      if (typeof x === "string") {
+        if (/^https?:\/\//i.test(x) && !/\.(jpe?g|png|webp|gif|vtt|srt)(\?|$)/i.test(x) && !/subtitle|cover|image/i.test(key)) urls.push({ url: x, key: key });
+        return;
+      }
+      if (typeof x !== "object") return;
+      if (Array.isArray(x)) { x.forEach((v) => walk(v, d + 1, key)); return; }
+      Object.keys(x).forEach((k) => walk(x[k], d + 1, k));
+    })(o, 0, "");
+    return urls;
+  };
+  let p = await pedir("/wefeed-tv-bff/subject/play-info/v2");
+  let r = pickStream(p);
+  let url = r && (r.url || r);
+  if (!url || typeof url !== "string") {
+    const hallados = buscar(p);
+    const mejor = hallados.find((x) => /\.mp4(\?|$)/i.test(x.url)) || hallados.find((x) => /\.(m3u8|mpd)(\?|$)/i.test(x.url)) || hallados[0];
+    if (mejor) { url = mejor.url; r = { url: mejor.url }; }
+  }
+  if (!url) {
+    // otra ruta del mismo servicio, por si la v2 no trae enlace para este título
+    try {
+      p = await pedir("/wefeed-tv-bff/subject/play-info");
+      r = pickStream(p);
+      url = r && (r.url || r);
+      if (!url || typeof url !== "string") {
+        const h2 = buscar(p);
+        const m2 = h2.find((x) => /\.mp4(\?|$)/i.test(x.url)) || h2[0];
+        if (m2) { url = m2.url; r = { url: m2.url }; }
+      }
+    } catch (e) {}
+  }
+  if (!url) {
+    try { kino.log("sin enlace id=" + id + " tipo=" + det.subjectType + " se=" + se + " ep=" + ep + " resp=" + JSON.stringify(p).slice(0, 500)); } catch (e) {}
+    throw kino.error("unavailable", "MovieBox no entregó el enlace");
+  }
+  const mime = /\.mpd(\?|$)/i.test(url) ? "application/dash+xml" : /\.m3u8(\?|$)/i.test(url) ? "application/vnd.apple.mpegurl" : "video/mp4";
   const headers = r && r.signCookie ? { Cookie: r.signCookie } : undefined;
   return { url: url, mime: mime, headers: headers };
 }
