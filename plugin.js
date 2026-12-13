@@ -1,504 +1,281 @@
-const BASES = ["https://playlatam.site", "https://api.entrada-sur.workers.dev"];
-const UA = "Ranger/4.9.4-17294ac0";
-const VER = "186";
-const HLS = "application/vnd.apple.mpegurl";
-const enc = encodeURIComponent;
+const BASE = "https://tv.aoneroom.com";
+const HOSTP = "tv.aoneroom.com";
+const SECRET = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O";
+const CERT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410";
+const PKG = "com.community.mbox.tv";
 
-function llave() {
-  return "7hA4oMy1vmGSFJjbrAWx-xneFQEY_PAq";
-}
+const K = [];
+for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296);
+const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+           4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
 
-const get = async (k) => { try { return await kino.storage.get(k); } catch (e) { return null; } };
-const set = async (k, v) => { try { await kino.storage.set(k, v); } catch (e) {} };
-const del = async (k) => { try { await kino.storage.remove(k); } catch (e) {} };
-
-const saneado = (r) => String(r).replace(/[^A-Za-z0-9._~-]/g, "-").slice(0, 128);
-
-function trocear(ref) {
-  const s = String(ref);
-  if (s.indexOf("|") >= 0) {
-    const p = s.split("|");
-    return { tipo: p[0], id: p[1], temp: p[2] };
+function md5(b) {
+  const l = b.length, n = (((l + 8) >> 6) + 1) * 16;
+  const w = new Int32Array(n);
+  for (let i = 0; i < l; i++) w[i >> 2] |= b[i] << ((i % 4) * 8);
+  w[l >> 2] |= 0x80 << ((l % 4) * 8);
+  w[n - 2] = l * 8;
+  let a = 1732584193, bb = -271733879, c = -1732584194, d = 271733878;
+  for (let i = 0; i < n; i += 16) {
+    const oa = a, ob = bb, oc = c, od = d;
+    for (let j = 0; j < 64; j++) {
+      let f, g;
+      if (j < 16) { f = (bb & c) | (~bb & d); g = j; }
+      else if (j < 32) { f = (d & bb) | (~d & c); g = (5 * j + 1) % 16; }
+      else if (j < 48) { f = bb ^ c ^ d; g = (3 * j + 5) % 16; }
+      else { f = c ^ (bb | ~d); g = (7 * j) % 16; }
+      const t = d; d = c; c = bb;
+      const x = (a + f + K[j] + w[i + g]) | 0;
+      bb = (bb + ((x << S[j]) | (x >>> (32 - S[j])))) | 0;
+      a = t;
+    }
+    a = (a + oa) | 0; bb = (bb + ob) | 0; c = (c + oc) | 0; d = (d + od) | 0;
   }
-  return { tipo: s.charAt(0), id: s.slice(2), temp: undefined };
+  const out = [];
+  [a, bb, c, d].forEach((v) => { for (let i = 0; i < 4; i++) out.push((v >> (i * 8)) & 255); });
+  return out;
 }
 
-const GENRES = {
-  "acción": "accion", "accion": "accion", "aventura": "aventura", "animación": "animacion",
-  "anime": "anime", "ciencia ficción": "ciencia-ficcion", "comedia": "comedia", "crimen": "crimen",
-  "documental": "documental", "drama": "drama", "familia": "familia", "fantasía": "fantasia",
-  "guerra": "guerra", "historia": "historia", "infantil": "infantil", "misterio": "misterio",
-  "música": "musica", "romance": "romance", "suspense": "suspense", "terror": "terror", "western": "western",
+const utf8 = (s) => {
+  const o = [];
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c < 128) o.push(c);
+    else if (c < 2048) { o.push(192 | (c >> 6), 128 | (c & 63)); }
+    else { o.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63)); }
+  }
+  return o;
 };
-const genresOf = (l) => [...new Set((l || []).map((g) => GENRES[String(g).toLowerCase()]).filter(Boolean))].slice(0, 5);
+const hex = (b) => b.map((x) => (x < 16 ? "0" : "") + x.toString(16)).join("");
+const md5hex = (s) => hex(md5(utf8(s)));
 
-function marca() {
-  try {
-    const u = kino.crypto.uuid().replace(/-/g, "");
-    if (u && u.length >= 32) return u.slice(0, 32);
-  } catch (e) {}
-  let s = "";
-  const abc = "0123456789abcdef";
-  for (let i = 0; i < 32; i++) s += abc.charAt(Math.floor(Math.random() * 16));
+function b64bytes(b) {
+  const AB = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let o = "";
+  for (let i = 0; i < b.length; i += 3) {
+    const x = b[i], y = b[i + 1], z = b[i + 2];
+    o += AB[x >> 2] + AB[((x & 3) << 4) | ((y || 0) >> 4)];
+    o += y === undefined ? "=" : AB[((y & 15) << 2) | ((z || 0) >> 6)];
+    o += z === undefined ? "=" : AB[z & 63];
+  }
+  return o;
+}
+
+function b64dec(s) {
+  const AB = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const o = [];
+  let buf = 0, bits = 0;
+  for (const ch of String(s).replace(/=+$/, "")) {
+    const v = AB.indexOf(ch);
+    if (v < 0) continue;
+    buf = (buf << 6) | v; bits += 6;
+    if (bits >= 8) { bits -= 8; o.push((buf >> bits) & 255); }
+  }
+  return o;
+}
+
+function hmac(key, msg) {
+  const k = key.length > 64 ? md5(key) : key.slice();
+  while (k.length < 64) k.push(0);
+  const inner = [], outer = [];
+  for (let i = 0; i < 64; i++) { inner.push(k[i] ^ 0x36); outer.push(k[i] ^ 0x5c); }
+  return md5(outer.concat(md5(inner.concat(msg))));
+}
+
+const rnd = (n) => Array.from({ length: n }, () =>
+  "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+
+async function state() {
+  let s = await kino.storage.get("mb");
+  try { s = s && typeof s === "string" ? JSON.parse(s) : s; } catch (e) { s = null; }
+  if (!s || !s.did) {
+    s = { did: rnd(32), gaid: rnd(32) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(12), token: "", v: 2 };
+    await kino.storage.set("mb", JSON.stringify(s));
+  }
   return s;
 }
 
-async function aparato() {
-  let a = await get("aparato");
-  if (!a || String(a).length !== 32) { a = marca(); await set("aparato", a); }
-  return a;
+function clientInfo(s) {
+  return JSON.stringify({
+    package_name: PKG, version_name: "1.1.11.0915", version_code: 50040017,
+    os: "android", os_version: "12", install_ch: "google-play", device_id: s.did,
+    install_store: "gp", gaid: s.gaid, brand: "samsung", model: "SM-G970U1",
+    system_language: "es", net: "NETWORK_WIFI", timezone: "America/Matamoros",
+    sp_code: "334030", "X-Play-Mode": "stream", "X-Idle-Data": "1",
+    "X-Family-Mode": "0", country_iso_code: "US"
+  });
 }
 
-async function cuerpo(r) {
-  try { if (r && typeof r.text === "function") return await r.text(); } catch (e) {}
-  if (r && typeof r.text === "string") return r.text;
-  if (r && typeof r.body === "string") return r.body;
-  return "";
-}
-
-async function traer(path, headers) {
-  const pref = Number(await get("base"));
-  const orden = [0, 1];
-  if (pref === 0 || pref === 1) orden.sort((a, b) => (a === pref ? -1 : b === pref ? 1 : 0));
-  let ultimo = null;
-  for (const i of orden) {
-    try {
-      const r = await kino.fetch(BASES[i] + path, { headers });
-      const body = await cuerpo(r);
-      try { kino.log("fetch " + i + " " + path.split("?")[0] + "=" + r.status); } catch (e) {}
-      if (r.status === 200) { if (pref !== i) await set("base", i); return { status: 200, body }; }
-      ultimo = { status: r.status, body };
-      if (r.status === 403 && /vpn/i.test(body)) return ultimo;
-      if (r.status !== 0) { if (pref !== i) await set("base", i); return ultimo; }
-    } catch (e) {
-      try { kino.log("fetch fallo " + i + " " + ((e && e.message) || e)); } catch (e2) {}
-      ultimo = { status: 0, body: "" };
-    }
-  }
-  if (ultimo) return ultimo;
-  throw kino.error("unavailable", "ninguna base respondió");
-}
-
-async function cred() {
-  const saved = await get("cred");
-  if (saved) {
-    try {
-      const c = JSON.parse(saved);
-      if (c && c.caduca * 1000 > Date.now() + 60000) return c.cred || "";
-    } catch (e) {}
-  }
-  const sin = Number(await get("sincred"));
-  if (sin && sin > Date.now()) return "";
-  const ap = await aparato();
-  try {
-    const r = await traer("/registrar", {
-      headers: { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA },
-    });
-    try { kino.log("registrar estado=" + r.status); } catch (e) {}
-    if (r.status === 200) {
-      const j = JSON.parse(r.body);
-      if (j && j.credencial) {
-        const dias = Math.max(1, Number(j.dura_dias) || 180);
-        await set("cred", JSON.stringify({ cred: j.credencial, caduca: Math.floor(Date.now() / 1000) + dias * 86400 - 3600 }));
-        await del("sincred");
-        return j.credencial;
-      }
-    }
-  } catch (e) {
-    try { kino.log("registrar fallo " + ((e && e.message) || e)); } catch (e2) {}
-  }
-  await set("sincred", Date.now() + 6 * 3600 * 1000);
-  return "";
-}
-
-let tope = 0;
-
-async function api(path, retry = true) {
-  const c = await cred();
-  const ap = await aparato();
-  const h = { "X-Llave": llave(), "X-Aparato": ap, "X-App-Version": VER, Accept: "*/*", "User-Agent": UA };
-  if (c) h["X-Cred"] = c;
-  let r = null;
-  for (let i = 0; i < 3; i++) {
-    r = await traer(path, h);
-    if (r.status === 401 && retry) { await del("cred"); await del("sincred"); return api(path, false); }
-    if (r.status === 403 || r.status >= 500 || r.status === 0) {
-      if (tope && Date.now() + 1800 > tope) break;
-      await kino.sleep(700 + i * 1000); continue;
-    }
-    break;
-  }
-  if (r.status === 401) throw kino.error("auth_required", "credencial rechazada");
-  if (r.status === 403) {
-    if (/vpn/i.test(r.body)) throw kino.error("unavailable", "vpn", { userMessage: "Apaga la VPN y vuelve a intentarlo" });
-    throw kino.error("unavailable", "403");
-  }
-  if (r.status === 404) throw kino.error("not_found", "404 " + path.split("?")[0]);
-  if (r.status === 429) throw kino.error("rate_limited");
-  if (r.status !== 200) throw kino.error("unavailable", "la fuente respondió " + r.status);
-  try { return JSON.parse(r.body); } catch (e) { throw kino.error("unavailable", "respuesta no json"); }
-}
-
-const cartel = (id) => BASES[0] + "/vod/cartel/" + enc(id) + ".jpg";
-const fondo = (id) => BASES[0] + "/vod/fondo/" + enc(id) + ".jpg";
-
-function item(x) {
-  const serie = x.tipo === "serie";
-  const ref = (serie ? "s|" : "p|") + x.id;
-  return {
-    id: saneado(ref),
-    ref,
-    title: x.nombre,
-    kind: serie ? "series" : "movie",
-    year: x.anio || undefined,
-    poster: x.cartel || cartel(x.id),
-    backdrop: fondo(x.id),
-    genres: genresOf(x.generos),
+async function call(method, path, params, body, s) {
+  const q = Object.keys(params || {}).sort()
+    .map((k) => k + "=" + params[k]).join("&");
+  const resource = path + (q ? "?" + q : "");
+  const ts = String(Date.now());
+  const b = body ? utf8(body) : null;
+  const canon = [
+    method, "application/json", "application/json;charset=UTF-8",
+    b ? String(b.length) : "", ts, b ? hex(md5(b)) : "", resource
+  ].join("\n");
+  const stamp = String(Math.floor(Number(ts) / 1000)) +
+    ts.slice(-3) + "000" + Math.floor(Math.random() * 1000);
+  const h = {
+    "Accept": "application/json",
+    "Content-Type": "application/json;charset=UTF-8",
+    "User-Agent": PKG + "/50040017 (Linux; U; Android 12; es_US; SM-G970U1; Build/SP1A.210812.016; Cronet/159.0.7800.0)",
+    "X-M-Version": "4.0.02",
+    "X-Client-Build": stamp + "." + md5hex(CERT + "oneroom" + stamp),
+    "X-Client-Token": ts + "," + md5hex(ts.split("").reverse().join("")),
+    "x-tr-signature": ts + "|2|" + b64bytes(hmac(b64dec(SECRET), utf8(canon))),
+    "X-Play-Mode": "stream",
+    "X-Idle-Data": "1",
+    "X-Family-Mode": "0",
+    "X-Client-Status": "1",
+    "x-vip": "1",
+    "x-vip-level": "2",
+    "multiple_base_url": HOSTP,
+    "X-Client-Info": clientInfo(s),
   };
+  if (s.token) h["Authorization"] = "Bearer " + s.token;
+  const r = await kino.fetch(BASE + resource, {
+    method: method, headers: h, body: body || undefined
+  });
+  if (r.status === 429) throw kino.error("rate_limited", "demasiadas peticiones");
+  const raw = await r.text();
+  let j = null;
+  try { j = JSON.parse(raw); } catch (e) {}
+  if (!j) throw kino.error("unavailable", String(raw).slice(0, 80));
+  if (j.code === 401 || j.code === 403) throw kino.error("unavailable", j.message || "sin acceso");
+  if (j.code !== 0) throw kino.error("unavailable", j.message || "error " + j.code);
+  return j.data || {};
+}
+
+async function boot() {
+  const s = await state();
+  if (!s.token || s.v !== 2) {
+    const d = await call("POST", "/wefeed-tv-bff/user/visitor-login", null, "{}", s);
+    s.token = d.token; s.v = 2;
+    await kino.storage.set("mb", JSON.stringify(s));
+  }
+  return s;
+}
+
+function item(v) {
+  const id = String(v.subjectId || v.id || "");
+  const t = Number(v.subjectType);
+  return {
+    id: id,
+    ref: "m:" + id,
+    title: String(v.title || "Sin título").trim(),
+    kind: t === 2 ? "series" : "movie",
+    overview: v.description ? String(v.description).slice(0, 400) : undefined,
+    year: v.releaseDate ? String(v.releaseDate).slice(0, 4) : undefined,
+    poster: (v.cover && (v.cover.url || v.cover)) || undefined,
+    genres: String(v.genre || "").split(/[,，]/).map((x) => x.trim())
+      .filter(Boolean).slice(0, 3),
+    rating: Number(v.imdbRatingValue || v.score) > 0 ? Number(v.imdbRatingValue || v.score) : undefined,
+    duration: v.duration ? Number(v.duration) : undefined
+  };
+}
+
+function collect(d) {
+  const out = [];
+  for (const blk of d.items || []) {
+    for (const s of blk.subjects || []) if (s && s.subjectId) out.push(item(s));
+  }
+  return out;
 }
 
 export async function home() {
-  const c = await get("home");
-  if (c) {
-    try {
-      const o = JSON.parse(c);
-      if (o && o.rows && o.rows.length && Date.now() - o.ts < 20 * 60 * 1000) return o.rows;
-    } catch (e) {}
-  }
+  const s = await boot();
+  const tabs = await call("GET", "/wefeed-tv-bff/tab/list", null, null, s);
   const rows = [];
-  try {
-    const j = await api("/vod/inicio");
-    for (const f of j.filas || []) {
-      const its = (Array.isArray(f.items) ? f.items : [])
-        .filter((x) => x && x.id && (x.tipo === "pelicula" || x.tipo === "serie"))
-        .slice(0, 20).map(item);
-      if (its.length) rows.push({ id: "row-" + rows.length, title: f.titulo || f.seccion || "Destacados", genre: its[0].kind === "series" ? "series" : "peliculas", items: its });
-      if (rows.length >= 20) break;
-    }
-  } catch (e) {
-    try { kino.log("inicio falló " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
-  }
-  if (!rows.length) {
-    const j = await api("/vod/buscar?q=la");
-    const items = (j.items || []).filter((x) => x && x.id && (x.tipo === "pelicula" || x.tipo === "serie")).slice(0, 40).map(item);
-    if (!items.length) throw kino.error("unavailable", "sin catálogo", {
-      userMessage: "PlayLatam no responde ahora mismo; vuelve a intentarlo en un momento.",
+  for (const t of (tabs.tabs || []).slice(0, 4)) {
+    const p = { page: "1", perPage: "30" };
+    if (t.tabId !== "HOME") p.tabId = String(t.tabId);
+    const d = await call("GET", "/wefeed-tv-bff/home/operating", p, null, s);
+    const items = collect(d);
+    if (!items.length) continue;
+    rows.push({
+      id: "t" + t.tabId, title: String(t.name || t.tabId), ref: "t:" + t.tabId,
+      items: items.slice(0, 24),
+      genre: t.tabId === "MOVIE" ? "peliculas" : t.tabId === "TV" ? "series" : "anime"
     });
-    rows.push({ id: "r0", title: "Populares", genre: "peliculas", items });
   }
-  await set("home", JSON.stringify({ ts: Date.now(), rows }));
+  if (!rows.length) throw kino.error("unavailable", "MovieBox no devolvió catálogo");
   return rows;
 }
 
-export async function search(query) {
-  const q = String((query && query.q) || (typeof query === "string" ? query : "") || "").trim();
-  if (!q) return [];
-  const j = await api("/vod/buscar?q=" + enc(q));
-  const its = (j.items || []).filter((x) => x && x.id && (x.tipo === "pelicula" || x.tipo === "serie")).slice(0, 100).map(item);
-  try { kino.log("buscar q=" + q + " items=" + (j.items || []).length + " validos=" + its.length); } catch (e) {}
-  return its;
+export async function browse(ref, cursor) {
+  const s = await boot();
+  if (!ref || !ref.startsWith("t:")) return { items: [] };
+  const page = String(Number(cursor) || 1);
+  const tab = ref.slice(2);
+  const p = { page: page, perPage: "24" };
+  if (tab !== "HOME") p.tabId = tab;
+  const d = await call("GET", "/wefeed-tv-bff/home/operating", p, null, s);
+  const items = collect(d);
+  return { items: items, nextCursor: items.length ? String(Number(page) + 1) : undefined };
+}
+
+export async function search(q) {
+  const s = await boot();
+  const kw = String(q.q || "").trim();
+  if (!kw) return [];
+  let d = await call("GET", "/wefeed-tv-bff/search/result",
+    { keyword: kw, page: "1", perPage: "24", subjectType: "0" }, null, s);
+  let out = (d.items || []).map(item).filter((x) => x.title);
+  if (!out.length) {
+    d = await call("GET", "/wefeed-tv-bff/search/everyone", { keyword: kw }, null, s);
+    out = (d.items || []).map(item).filter((x) => x.title);
+  }
+  return out;
+}
+
+function pickStream(p) {
+  const list = p.streams || p.resources || [];
+  const mp4 = list.find((x) => {
+    const u = String((x && x.url) || x || "");
+    return String((x && x.format) || "").toUpperCase() === "MP4" || /\.mp4(\?|$)/i.test(u);
+  });
+  return mp4 || list[0];
 }
 
 export async function episodes(ref) {
-  const { id, temp } = trocear(ref);
-  if (!id) throw kino.error("not_found", "ref sin id");
-  const x = await api("/vod/titulo?id=" + enc(id));
-  if (x.tipo !== "serie") throw kino.error("not_found", "no es una serie");
-
-  const temporadas = (Array.isArray(x.temporadas) ? x.temporadas : [])
-    .filter((t) => t && Number.isFinite(Number(t.n)))
-    .sort((a, b) => Number(a.n) - Number(b.n));
-  const nums = temporadas.map((t) => Number(t.n));
-  let wanted = temp ? Number(temp) : nums[0];
-  if (!nums.includes(wanted)) wanted = nums[0];
-
-  const capsDe = (o, n) => {
-    const ts = Array.isArray(o && o.temporadas) ? o.temporadas : [];
-    const t = ts.find((q) => q && Number(q.n) === n);
-    if (t && Array.isArray(t.capitulos) && t.capitulos.length) return t.capitulos;
-    if (o && Array.isArray(o.capitulos) && o.capitulos.length) return o.capitulos;
-    return [];
-  };
-  let caps = capsDe(x, wanted);
-  if (!caps.length) {
-    const tSel = temporadas.find((t) => Number(t.n) === wanted);
-    if (tSel && tSel.id && String(tSel.id) !== String(id)) {
-      const y = await api("/vod/titulo?id=" + enc(tSel.id));
-      caps = capsDe(y, wanted);
-    }
-  }
-  caps = caps.filter((c) => c && Number.isFinite(Number(c.n))).sort((a, b) => Number(a.n) - Number(b.n));
-  try { kino.log("eps t=" + wanted + " caps=" + caps.length); } catch (e) {}
-
-  return {
-    series: {
-      title: x.nombre,
-      overview: x.sinopsis,
-      poster: x.cartel || cartel(id),
-      backdrop: x.fondo || fondo(id),
-      genres: genresOf(x.generos),
-      year: x.anio || undefined,
-      runtimeMinutes: Number(x.duracion_min || x.duracion || 0) || undefined,
-    },
-    episodes: caps.map((c) => ({
-      id: saneado("e|" + c.id),
-      ref: "e|" + c.id,
-      season: wanted,
-      number: Number(c.n),
-      title: c.nombre || "Capítulo " + c.n,
-      still: fondo(c.id),
-      runtimeMinutes: Number(c.duracion_min || c.duracion || 0) || undefined,
-    })),
-    seasons: temporadas.map((t) => ({
-      id: "s" + t.n,
-      ref: "s|" + id + "|" + t.n,
-      title: "Temporada " + t.n,
-      number: Number(t.n),
-      current: Number(t.n) === wanted,
-    })),
-  };
-}
-
-function subs(list, langs) {
+  const s = await boot();
+  const id = String(ref).replace(/^[ms]:/, "").split(":")[0];
+  const sea = await call("GET", "/wefeed-tv-bff/subject/season-info", { subjectId: id }, null, s);
   const out = [];
-  for (let i = 0; i < (list || []).length; i++) {
-    const u = String(list[i] || "");
-    if (!u) continue;
-    const url = u.startsWith("http") ? u : BASES[0] + (u.startsWith("/") ? u : "/" + u);
-    out.push({ lang: (langs || [])[i] || "es", url, format: /\.vtt(\?|$)/.test(url) ? "vtt" : "srt" });
-  }
-  return out;
-}
-
-const esLocal = (u) => /^https?:\/\/(127\.|localhost|0\.0\.0\.0|10\.|192\.168\.)/i.test(u);
-const mimeDe = (u) => (/\.m3u8(\?|$)/i.test(u) ? HLS : /\.mp4(\?|$)/i.test(u) ? "video/mp4" : "video/mp2t");
-
-function urlsDe(o, key, depth, out) {
-  if (depth > 4 || o == null) return out;
-  if (typeof o === "string") {
-    if (/^https?:\/\//i.test(o) && !esLocal(o)) out.push({ key, url: o });
-  } else if (Array.isArray(o)) {
-    o.forEach((v, i) => urlsDe(v, key + "[" + i + "]", depth + 1, out));
-  } else if (typeof o === "object") {
-    Object.keys(o).forEach((k) => urlsDe(o[k], key ? key + "." + k : k, depth + 1, out));
-  }
-  return out;
-}
-
-const PAISES = [
-  { id: "pe", title: "Perú", country: "PE" },
-  { id: "mx", title: "México", country: "MX" },
-  { id: "co", title: "Colombia", country: "CO" },
-  { id: "ar", title: "Argentina", country: "AR" },
-  { id: "cl", title: "Chile", country: "CL" },
-  { id: "ec", title: "Ecuador", country: "EC" },
-  { id: "bo", title: "Bolivia", country: "BO" },
-  { id: "ve", title: "Venezuela", country: "VE" },
-  { id: "py", title: "Paraguay", country: "PY" },
-  { id: "uy", title: "Uruguay", country: "UY" },
-  { id: "cr", title: "Costa Rica", country: "CR" },
-  { id: "pa", title: "Panamá", country: "PA" },
-  { id: "gt", title: "Guatemala", country: "GT" },
-  { id: "do", title: "Rep. Dominicana", country: "DO" },
-  { id: "sv", title: "El Salvador", country: "SV" },
-  { id: "hn", title: "Honduras", country: "HN" },
-  { id: "ni", title: "Nicaragua", country: "NI" },
-  { id: "pr", title: "Puerto Rico", country: "PR" },
-  { id: "us", title: "Estados Unidos", country: "US" },
-  { id: "es", title: "España", country: "ES" },
-];
-
-const TTL = 10 * 60 * 1000;
-const esApi = (u) => /^https?:\/\/(playlatam\.site|api\.entrada-sur\.workers\.dev)\//i.test(u);
-
-function canalesDe(j) {
-  const arr = [];
-  const visto = new Set();
-  const recorre = (o, d) => {
-    if (!o || d > 4) return;
-    if (Array.isArray(o)) { o.forEach((v) => recorre(v, d + 1)); return; }
-    if (typeof o !== "object") return;
-    const id = o.id || o.canal_id || o.clave;
-    const nom = o.nombre || o.titulo || o.name;
-    if (id && nom && !visto.has(String(id))) {
-      visto.add(String(id));
-      arr.push(o);
-    }
-    Object.values(o).forEach((v) => recorre(v, d + 1));
-  };
-  recorre(j, 0);
-  return arr;
-}
-
-function primeraUrl(o, d = 0) {
-  if (d > 3 || o == null) return null;
-  if (typeof o === "string") return /^https?:\/\//i.test(o) ? o : null;
-  if (Array.isArray(o)) {
-    for (const v of o) { const u = primeraUrl(v, d + 1); if (u) return u; }
-    return null;
-  }
-  if (typeof o !== "object") return null;
-  for (const [k, v] of Object.entries(o)) {
-    if (/logo|cartel|fondo|poster|img|imagen/i.test(k)) continue;
-    const u = primeraUrl(v, d + 1);
-    if (u) return u;
-  }
-  return null;
-}
-
-async function lista(pais) {
-  const k = "can:" + pais;
-  const c = await get(k);
-  if (c) {
-    try {
-      const o = JSON.parse(c);
-      if (o && o.ts && Date.now() - o.ts < TTL && Array.isArray(o.v)) return o.v;
-    } catch (e) {}
-  }
-  const j = await api("/canales?pais=1&pais_app=" + enc(pais) + "&dev=0");
-  try { kino.log("canales " + pais + " respuesta=" + Object.keys(j || {}).slice(0, 8).join(",")); } catch (e) {}
-  const v = canalesDe(j).map((o) => ({
-    id: String(o.id || o.canal_id || o.clave),
-    nombre: o.nombre || o.titulo || o.name,
-    logo: o.logo || o.imagen || o.icono,
-    url: primeraUrl(o),
-  }));
-  await set(k, JSON.stringify({ ts: Date.now(), v }));
-  return v;
-}
-
-export async function liveCategories() {
-  return PAISES;
-}
-
-export async function liveChannels({ categoryId, cursor }) {
-  const p = PAISES.find((x) => x.id === categoryId) || PAISES[0];
-  await set("ultimo", p.country);
-  const v = await lista(p.country);
-  const items = v.slice(0, 500).map((c) => ({
-    id: saneado("c-" + c.id),
-    title: c.nombre,
-    categoryId: p.id,
-    ref: "live|" + c.id,
-    logo: c.logo && /^https?:/i.test(c.logo) ? c.logo : undefined,
-  }));
-  return { channels: items, items, next: null };
-}
-
-export async function liveSearch({ query }) {
-  const q = String(query || "").toLowerCase().trim();
-  if (q.length < 2) return [];
-  const pais = (await get("ultimo")) || "PE";
-  const v = await lista(pais);
-  const items = v
-    .filter((c) => String(c.nombre).toLowerCase().includes(q))
-    .slice(0, 100)
-    .map((c) => ({ id: saneado("c-" + c.id), title: c.nombre, ref: "live|" + c.id, logo: c.logo }));
-  return { channels: items, items, next: null };
-}
-
-async function resolverCanal(id) {
-  const headers = { "User-Agent": UA };
-  const pais = (await get("ultimo")) || "PE";
-  let v = [];
-  try { v = await lista(pais); } catch (e) { if (e && e.code === "auth_required") throw e; }
-  let ch = v.find((c) => c.id === id);
-  if (!ch) {
-    for (const p of PAISES) {
-      try {
-        const w = await lista(p.country);
-        const f = w.find((c) => c.id === id);
-        if (f) { ch = f; break; }
-      } catch (e) {}
+  for (const sn of sea.seasons || []) {
+    const se = Number(sn.se || 1);
+    const max = Number(sn.maxEp || 0);
+    for (let ep = 1; ep <= max; ep++) {
+      out.push({ ref: "m:" + id + ":" + se + ":" + ep, title: "T" + se + " E" + ep });
     }
   }
-  if (ch && ch.url) {
-    if (esApi(ch.url)) {
-      const path = ch.url.replace(/^https?:\/\/[^/]+/i, "");
-      try {
-        const j = await api(path);
-        const u = j.lista || j.url || j.directo || j.enlace || primeraUrl(j);
-        if (u) return { url: u, mime: mimeDe(u), headers };
-      } catch (e) {}
-    } else {
-      return { url: ch.url, mime: mimeDe(ch.url), headers };
-    }
-  }
-  throw kino.error("unavailable", "sin señal", {
-    userMessage: "Este canal no tiene señal ahora mismo; prueba otro.",
-  });
+  return JSON.stringify(out);
 }
 
 export async function resolve(ref) {
-  if (String(ref).indexOf("live|") === 0) return resolverCanal(String(ref).slice(5));
-  const t0 = Date.now();
-  tope = t0 + 15500;
-  const { id } = trocear(ref);
-  if (!id) throw kino.error("not_found", "ref sin id");
-  const headers = { "User-Agent": UA };
-
-  let play = null, per = null, lento = false, limitado = false;
-  try { play = await api("/vod/play?id=" + enc(id)); }
-  catch (e) {
-    if (e && e.code === "auth_required") throw e;
-    if (e && e.code === "rate_limited") limitado = true;
-    if (e && e.code === "timeout") lento = true;
-    if (Date.now() - t0 < 6000) await kino.sleep(800);
+  const s = await boot();
+  const parts = String(ref).replace(/^[ms]:/, "").split(":");
+  const id = parts[0];
+  const det = await call("GET", "/wefeed-tv-bff/subject/get", { subjectId: id }, null, s);
+  let se = parts[1] || "0";
+  let ep = parts[2] || "0";
+  if (Number(det.subjectType) === 2 && (!parts[1] || !parts[2])) {
+    try {
+      const sea = await call("GET", "/wefeed-tv-bff/subject/season-info", { subjectId: id }, null, s);
+      const first = (sea.seasons || [])[0];
+      if (first) se = String(first.se || 1);
+      ep = "1";
+    } catch (e) {}
   }
-
-  const alternativas = [];
-  if (play) for (const a of play.alternativas || [])
-    if (a && a.url && !esLocal(a.url))
-      alternativas.push({ label: "Servidor " + (alternativas.length + 2), url: a.url, mime: "video/mp2t", headers });
-  const subtitles = play ? subs(play.subtitulos_url, play.subtitulos) : [];
-
-  const directoPlay = !!play &&
-    ((typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) || alternativas.length > 0);
-
-  if (!directoPlay) {
-    const sinLista = (o) => !o || urlsDe(o, "", 0, []).length === 0;
-    for (let i = 0; i < 6 && sinLista(per) && Date.now() - t0 < 10500; i++) {
-      try { per = await api("/vod/perelman?id=" + enc(id)); }
-      catch (e) { if (e && e.code === "auth_required") throw e; }
-      if (sinLista(per) && Date.now() - t0 < 8500) await kino.sleep(1800);
-    }
-  }
-
-  let hls = null;
-  if (per && typeof per.lista === "string" && /^https?:\/\//i.test(per.lista) && !esLocal(per.lista)) hls = per.lista;
-  if (!hls && per) {
-    const c = urlsDe(per, "", 0, []);
-    const m = c.find((x) => /\.m3u8(\?|$)/i.test(x.url)) || c[0];
-    if (m) hls = m.url;
-  }
-  let directo = null;
-  if (play && typeof play.url === "string" && /^https?:\/\//i.test(play.url) && !esLocal(play.url)) directo = play.url;
-  if (!directo && play) {
-    const c = urlsDe(play, "", 0, []).filter((x) => !/subtitulo/i.test(x.key) && !/alternativ/i.test(x.key));
-    const m = c.find((x) => /\.m3u8(\?|$)/i.test(x.url)) || c[0];
-    if (m) directo = m.url;
-  }
-
-  const copias = [];
-  const agrega = (label, url) => {
-    if (url && !esLocal(url) && !copias.some((x) => x.url === url)) copias.push({ label, url, mime: mimeDe(url), headers });
-  };
-  agrega("HLS", hls);
-  agrega("Directo", directo);
-  alternativas.forEach((a) => agrega(a.label, a.url));
-
-  if (copias.length) {
-    const p = copias[0];
-    const stream = { url: p.url, mime: p.mime, headers, label: p.label };
-    if (subtitles.length) stream.subtitles = subtitles;
-    if (copias.length > 1) stream.alternatives = copias.slice(1, 9);
-    return stream;
-  }
-  throw kino.error("unavailable", lento ? "tardó" : limitado ? "limitado" : "sin enlace", {
-    userMessage: lento
-      ? "PlayLatam está tardando mucho; vuelve a intentarlo en un momento."
-      : limitado
-        ? "PlayLatam está limitando las peticiones; espera unos segundos."
-        : "Esta copia no tiene enlace ahora mismo; prueba otra vez en un rato.",
-  });
+  const p = await call("GET", "/wefeed-tv-bff/subject/play-info/v2",
+    { subjectId: id, se: se, ep: ep, vipLevel: "2" }, null, s);
+  const r = pickStream(p);
+  const url = r && (r.url || r);
+  if (!url) throw kino.error("unavailable", "MovieBox no entregó el enlace");
+  const mime = /\.mpd(\?|$)/i.test(url) ? "application/dash+xml" : "video/mp4";
+  const headers = r && r.signCookie ? { Cookie: r.signCookie } : undefined;
+  return { url: url, mime: mime, headers: headers };
 }
