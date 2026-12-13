@@ -1,11 +1,23 @@
 {
   "id": "movieboxtv",
   "name": "MovieBox TV",
-  "version": "0.4.4",
+  "version": "0.4.6",
   "apiVersion": 2,
   "entry": "plugin.js",
   "description": "Películas, series y animación de MovieBox TV, con textos en español.",
-  "hosts": ["tv.aoneroom.com", "api7.aoneroom.com", "api8.aoneroom.com",
-            "bcdnt.hakunaymatata.com", "pbcdn.aoneroom.com"],
-  "capabilities": ["search", "home", "browse", "resolve", "episodes"]
+  "hosts": [
+    "tv.aoneroom.com",
+    "api7.aoneroom.com",
+    "api8.aoneroom.com",
+    "*.aoneroom.com",
+    "bcdnt.hakunaymatata.com",
+    "*.hakunaymatata.com"
+  ],
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "resolve",
+    "episodes"
+  ]
 }
