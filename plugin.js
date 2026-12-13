@@ -221,6 +221,30 @@ export async function browse(ref, cursor) {
   return { items: items, next: items.length ? String(Number(page) + 1) : undefined };
 }
 
+// Títulos en otros idiomas: TMDB conoce el nombre en español y el original/inglés del mismo título.
+async function alternos(kw) {
+  if (typeof kino.tmdb !== "function") return [];
+  const nombres = [];
+  const vistos = {};
+  const poner = (n) => {
+    n = String(n || "").trim();
+    const k = n.toLowerCase();
+    if (!n || vistos[k] || !/^[\u0000-\u024F\s]+$/.test(n)) return;
+    vistos[k] = 1; nombres.push(n);
+  };
+  try {
+    const j = await kino.tmdb("/search/multi", { query: kw, language: "en-US", page: 1, include_adult: "false" });
+    const lista = ((j && j.results) || []).filter((x) => x && (x.media_type === "movie" || x.media_type === "tv")).slice(0, 3);
+    for (const x of lista) {
+      poner(x.title || x.name);
+      poner(x.original_title || x.original_name);
+    }
+  } catch (e) {
+    try { kino.log("alternos fallo " + String((e && (e.code || e.message)) || e)); } catch (e2) {}
+  }
+  return nombres;
+}
+
 export async function search(q) {
   const s = await boot();
   const kw = String((q && q.q) || (typeof q === "string" ? q : "") || "").trim();
@@ -228,7 +252,9 @@ export async function search(q) {
   const sinArt = kw.replace(/^(el|la|los|las|un|una)\s+/i, "").trim();
   const claves = [kw];
   if (sinArt && sinArt.toLowerCase() !== kw.toLowerCase()) claves.push(sinArt);
+  const alt = (await alternos(kw)).filter((n) => !claves.some((c) => c.toLowerCase() === n.toLowerCase())).slice(0, 4);
   const pedidos = [];
+  alt.forEach((k) => pedidos.push({ k, tipo: "0", page: 1 }));
   claves.forEach((k, i) => {
     ["0", "1", "2"].forEach((tipo) => pedidos.push({ k, tipo, page: 1 }));
     if (i === 0) { pedidos.push({ k, tipo: "0", page: 2 }); pedidos.push({ k, tipo: "0", page: 3 }); }
@@ -250,7 +276,7 @@ export async function search(q) {
     } catch (e) {}
   }
   try {
-    kino.log("buscar " + claves.join(" | ") + " tandas=" + tandas.map((p) => p.length).join(",") + " total=" + out.length +
+    kino.log("buscar " + claves.join(" | ") + " alt=" + alt.join(" | ") + " tandas=" + tandas.map((p) => p.length).join(",") + " total=" + out.length +
       (out[0] ? " primero=" + out[0].title : ""));
   } catch (e) {}
   return out;
