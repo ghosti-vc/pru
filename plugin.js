@@ -214,7 +214,7 @@ export async function browse(ref, cursor) {
   if (tab !== "HOME") p.tabId = tab;
   const d = await call("GET", "/wefeed-tv-bff/home/operating", p, null, s);
   const items = collect(d);
-  return { items: items, nextCursor: items.length ? String(Number(page) + 1) : undefined };
+  return { items: items, next: items.length ? String(Number(page) + 1) : undefined };
 }
 
 export async function search(q) {
@@ -249,10 +249,10 @@ export async function episodes(ref) {
     const se = Number(sn.se || 1);
     const max = Number(sn.maxEp || 0);
     for (let ep = 1; ep <= max; ep++) {
-      out.push({ ref: "m:" + id + ":" + se + ":" + ep, title: "T" + se + " E" + ep });
+      out.push({ season: se, number: ep, ref: "m:" + id + ":" + se + ":" + ep, title: "Episodio " + ep });
     }
   }
-  return JSON.stringify(out);
+  return { episodes: out };
 }
 
 export async function resolve(ref) {
