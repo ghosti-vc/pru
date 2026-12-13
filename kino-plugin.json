@@ -1,7 +1,7 @@
 {
   "id": "movieboxtv",
   "name": "MovieBox TV",
-  "version": "0.4.2",
+  "version": "0.4.4",
   "apiVersion": 2,
   "entry": "plugin.js",
   "description": "Películas, series y animación de MovieBox TV, con textos en español.",
