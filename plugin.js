@@ -89,7 +89,7 @@ async function state() {
   let s = await kino.storage.get("mb");
   try { s = s && typeof s === "string" ? JSON.parse(s) : s; } catch (e) { s = null; }
   if (!s || !s.did) {
-    s = { did: rnd(32), gaid: rnd(32) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(12), token: "", v: 2 };
+    s = { did: rnd(32), gaid: rnd(32) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(4) + "-" + rnd(12), token: "", v: 3 };
     await kino.storage.set("mb", JSON.stringify(s));
   }
   return s;
@@ -102,7 +102,7 @@ function clientInfo(s) {
     install_store: "gp", gaid: s.gaid, brand: "samsung", model: "SM-G970U1",
     system_language: "es", net: "NETWORK_WIFI", timezone: "America/Matamoros",
     sp_code: "334030", "X-Play-Mode": "stream", "X-Idle-Data": "1",
-    "X-Family-Mode": "0", country_iso_code: "US"
+    "X-Family-Mode": "0", country_iso_code: "MX"
   });
 }
 
@@ -151,9 +151,9 @@ async function call(method, path, params, body, s) {
 
 async function boot() {
   const s = await state();
-  if (!s.token || s.v !== 2) {
+  if (!s.token || s.v !== 3) {
     const d = await call("POST", "/wefeed-tv-bff/user/visitor-login", null, "{}", s);
-    s.token = d.token; s.v = 2;
+    s.token = d.token; s.v = 3;
     await kino.storage.set("mb", JSON.stringify(s));
   }
   return s;
@@ -188,19 +188,23 @@ function collect(d) {
 export async function home() {
   const s = await boot();
   const tabs = await call("GET", "/wefeed-tv-bff/tab/list", null, null, s);
-  const rows = [];
-  for (const t of (tabs.tabs || []).slice(0, 4)) {
+  const lista = (tabs.tabs || []).slice(0, 10);
+  const filas = await Promise.all(lista.map((t) => {
     const p = { page: "1", perPage: "30" };
     if (t.tabId !== "HOME") p.tabId = String(t.tabId);
-    const d = await call("GET", "/wefeed-tv-bff/home/operating", p, null, s);
-    const items = collect(d);
-    if (!items.length) continue;
+    return call("GET", "/wefeed-tv-bff/home/operating", p, null, s).then((d) => ({ t, items: collect(d) }), () => null);
+  }));
+  const rows = [];
+  for (const f of filas) {
+    if (!f || !f.items.length) continue;
+    const t = f.t;
     rows.push({
       id: "t" + t.tabId, title: String(t.name || t.tabId), ref: "t:" + t.tabId,
-      items: items.slice(0, 24),
+      items: f.items.slice(0, 30),
       genre: t.tabId === "MOVIE" ? "peliculas" : t.tabId === "TV" ? "series" : "anime"
     });
   }
+  try { kino.log("inicio pestañas=" + lista.length + " filas=" + rows.length); } catch (e) {}
   if (!rows.length) throw kino.error("unavailable", "MovieBox no devolvió catálogo");
   return rows;
 }
@@ -210,7 +214,7 @@ export async function browse(ref, cursor) {
   if (!ref || !ref.startsWith("t:")) return { items: [] };
   const page = String(Number(cursor) || 1);
   const tab = ref.slice(2);
-  const p = { page: page, perPage: "24" };
+  const p = { page: page, perPage: "30" };
   if (tab !== "HOME") p.tabId = tab;
   const d = await call("GET", "/wefeed-tv-bff/home/operating", p, null, s);
   const items = collect(d);
@@ -219,15 +223,36 @@ export async function browse(ref, cursor) {
 
 export async function search(q) {
   const s = await boot();
-  const kw = String(q.q || "").trim();
+  const kw = String((q && q.q) || (typeof q === "string" ? q : "") || "").trim();
   if (!kw) return [];
-  let d = await call("GET", "/wefeed-tv-bff/search/result",
-    { keyword: kw, page: "1", perPage: "24", subjectType: "0" }, null, s);
-  let out = (d.items || []).map(item).filter((x) => x.title);
-  if (!out.length) {
-    d = await call("GET", "/wefeed-tv-bff/search/everyone", { keyword: kw }, null, s);
-    out = (d.items || []).map(item).filter((x) => x.title);
+  const sinArt = kw.replace(/^(el|la|los|las|un|una)\s+/i, "").trim();
+  const claves = [kw];
+  if (sinArt && sinArt.toLowerCase() !== kw.toLowerCase()) claves.push(sinArt);
+  const pedidos = [];
+  claves.forEach((k, i) => {
+    ["0", "1", "2"].forEach((tipo) => pedidos.push({ k, tipo, page: 1 }));
+    if (i === 0) { pedidos.push({ k, tipo: "0", page: 2 }); pedidos.push({ k, tipo: "0", page: 3 }); }
+  });
+  const pedir = (p) => call("GET", "/wefeed-tv-bff/search/result",
+    { keyword: p.k, page: String(p.page), perPage: "30", subjectType: p.tipo }, null, s)
+    .then((d) => (d.items || []).map(item).filter((x) => x.title && x.id), () => []);
+  const tandas = await Promise.all(pedidos.map(pedir));
+  const out = [];
+  const visto = {};
+  const suma = (list) => {
+    for (const x of list) if (!visto[x.id]) { visto[x.id] = 1; out.push(x); }
+  };
+  tandas.forEach(suma);
+  for (const k of claves) {
+    try {
+      const d = await call("GET", "/wefeed-tv-bff/search/everyone", { keyword: k }, null, s);
+      suma((d.items || []).map(item).filter((x) => x.title && x.id));
+    } catch (e) {}
   }
+  try {
+    kino.log("buscar " + claves.join(" | ") + " tandas=" + tandas.map((p) => p.length).join(",") + " total=" + out.length +
+      (out[0] ? " primero=" + out[0].title : ""));
+  } catch (e) {}
   return out;
 }
 
