@@ -1,23 +1,25 @@
 {
-  "id": "movieboxtv",
-  "name": "MovieBox TV",
-  "version": "0.4.7",
-  "apiVersion": 2,
+  "id": "pelis-max",
+  "name": "MAX",
+  "color": "#B266FF",
+  "description": "Películas, series y anime en español (Latino primero) desde PelisGO, Reypelis, Pelis182, OnlyPelis y AllCalidad en un solo lugar.",
+  "author": "Ghosti-vc",
+  "version": "2.3.0",
+  "apiVersion": 9,
+  "icon": "max.png",
   "entry": "plugin.js",
-  "description": "Películas, series y animación de MovieBox TV, con textos en español.",
+  "capabilities": ["home", "browse", "search", "episodes", "resolve"],
   "hosts": [
-    "tv.aoneroom.com",
-    "api7.aoneroom.com",
-    "api8.aoneroom.com",
-    "*.aoneroom.com",
-    "bcdnt.hakunaymatata.com",
-    "*.hakunaymatata.com"
+    "pelisgo.online",
+    "reypelis.net",
+    "pelis182.net",
+    "onlypelis.com",
+    "image.tmdb.org",
+    "paulinito.com",
+    "allcalidad.re",
+    "www.allcalidad.re"
   ],
-  "capabilities": [
-    "search",
-    "home",
-    "browse",
-    "resolve",
-    "episodes"
-  ]
+  "browser": true,
+  "fetchHosts": "any",
+  "streamHosts": "any"
 }
