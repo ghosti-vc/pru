@@ -34,4 +34,4 @@ export async function action(key) {
   const set = {};
   for (let i = 0; i < 8; i++) set["d" + i] = s.slice(i * 480, (i + 1) * 480);
   return { message: "len " + s.length, setSettings: set };
-}
+} 
