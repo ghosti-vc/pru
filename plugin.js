@@ -14,14 +14,14 @@ export async function action(key) {
       });
       const h = String(r.html || "");
       const found = (h.match(/https?:\/\/[^"'\\\s]+\.(?:m3u8|mp4)[^"'\\\s]*/gi) || []).slice(0, 3);
+      const ck = r.cookies || {};
       kino.storage.set("dump", JSON.stringify({
         st: r.status, fu: r.finalUrl,
-        names: Object.keys(r.cookies || {}),
-        ck: Object.keys(r.cookies || {}).map((n) => n + "=" + String(r.cookies[n]).slice(0, 70)),
+        names: Object.keys(ck),
+        ck: Object.keys(ck).map((n) => n + "=" + String(ck[n])),
         found, hl: h.length,
-        hasVideo: /<video|m3u8|\.mp4/i.test(h),
       }));
-      return { message: "st=" + r.status + " ck=" + Object.keys(r.cookies || {}).length + " hl=" + h.length + " f=" + found.length };
+      return { message: "st=" + r.status + " ck=" + Object.keys(ck).length + " hl=" + h.length + " f=" + found.length };
     } catch (e) {
       kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
       return { message: "ERR " + String((e && e.message) || e).slice(0, 80) };
