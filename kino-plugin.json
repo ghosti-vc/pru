@@ -1,25 +1,22 @@
 {
-  "id": "pelis-max",
-  "name": "MAX",
-  "color": "#B266FF",
-  "description": "Películas, series y anime en español (Latino primero) desde PelisGO, Reypelis, Pelis182, OnlyPelis y AllCalidad en un solo lugar.",
-  "author": "Ghosti-vc",
-  "version": "2.3.0",
-  "apiVersion": 9,
-  "icon": "max.png",
+  "id": "kinora-probe",
+  "name": "Kinora probe",
+  "version": "1.0.0",
+  "apiVersion": 21,
+  "description": "Sonda de captura de la cookie de visita de Kinora.",
   "entry": "plugin.js",
-  "capabilities": ["home", "browse", "search", "episodes", "resolve"],
-  "hosts": [
-    "pelisgo.online",
-    "reypelis.net",
-    "pelis182.net",
-    "onlypelis.com",
-    "image.tmdb.org",
-    "paulinito.com",
-    "allcalidad.re",
-    "www.allcalidad.re"
-  ],
-  "browser": true,
-  "fetchHosts": "any",
-  "streamHosts": "any"
+  "hosts": ["kinora.com.co"],
+  "browser": "pages",
+  "capabilities": ["search", "resolve"],
+  "settings": [
+    { "key": "go", "type": "action", "label": "Capturar" },
+    { "key": "d0", "type": "text", "label": "d0" },
+    { "key": "d1", "type": "text", "label": "d1" },
+    { "key": "d2", "type": "text", "label": "d2" },
+    { "key": "d3", "type": "text", "label": "d3" },
+    { "key": "d4", "type": "text", "label": "d4" },
+    { "key": "d5", "type": "text", "label": "d5" },
+    { "key": "d6", "type": "text", "label": "d6" },
+    { "key": "d7", "type": "text", "label": "d7" }
+  ]
 }
