@@ -1,5 +1,5 @@
 const BASE = "https://kinora.com.co";
-const DEF = BASE + "/peliculas/la-odisea";
+const DEF = BASE + "/";
 const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Captura sesión de media." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
@@ -9,7 +9,7 @@ export async function resolve(ref) {
   try {
     const cap = await kino.browser.capture(url, {
       timeoutMs: 25000, captureAll: true, returnCookiesOnTimeout: true,
-      alsoMatch: ["/api/"], match: "__nope__",
+      match: "session/verify|api/stream|api/prefetch", alsoMatch: ["/api/"],
     });
     const ck = cap.cookies || {};
     kino.storage.set("dump", JSON.stringify({
