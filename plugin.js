@@ -3,7 +3,6 @@ const DEF = BASE + "/peliculas/la-odisea";
 const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Captura sesión de media." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
-const hk = (h, k) => h[k] || h[k.toLowerCase()] || h["X-Kinora-" + k] || h["x-kinora-" + k.toLowerCase()] || "";
 export async function resolve(ref) {
   const url = kino.config.get("url") || DEF;
   kino.storage.set("hit", String(url) + " " + Date.now());
@@ -16,8 +15,8 @@ export async function resolve(ref) {
     kino.storage.set("dump", JSON.stringify({
       ua: (cap.userAgent || "").slice(0, 60),
       ck: Object.keys(ck).map((n) => n + "=" + String(ck[n]).slice(0, 36)),
-      reqs: (cap.requests || []).filter((q) => q.u.includes("kinora.com.co"))
-        .map((q) => q.u + " | " + Object.keys(q.h).join(",") + " | " + (q.h["X-Kinora-Turnstile"] || q.h["x-kinora-turnstile"] || "").slice(0, 45)),
+      reqs: (cap.requests || []).filter((q) => String(q.url || "").includes("kinora.com.co"))
+        .map((q) => q.url + " | " + Object.keys(q.headers || {}).join(",") + " | " + String((q.headers || {})["X-Kinora-Turnstile"] || (q.headers || {})["x-kinora-turnstile"] || "").slice(0, 45)),
       media: (cap.media || []).map((x) => String(x.url).slice(0, 90)),
       to: !!cap.timedOut,
     }));
