@@ -1,7 +1,7 @@
 const BASE = "https://kinora.com.co";
-export async function search() {
-  return [{ id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie" }];
-}
+const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Captura la cookie y prueba endpoints." };
+export async function search() { return [ITEM]; }
+export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
 export async function resolve(ref) {
   kino.storage.set("hit", String(ref) + " " + Date.now());
   try {
