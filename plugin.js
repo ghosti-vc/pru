@@ -1,13 +1,14 @@
 const BASE = "https://kinora.com.co";
+const DEF = BASE + "/peliculas/la-odisea";
 const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Captura sesión de media." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
 export async function resolve(ref) {
-  kino.storage.set("hit", String(ref) + " " + Date.now());
+  const url = kino.config.get("url") || DEF;
+  kino.storage.set("hit", String(url) + " " + Date.now());
   try {
-    const cap = await kino.browser.capture(BASE + "/", {
-      timeoutMs: 25000, captureAll: true, returnCookiesOnTimeout: true,
-      alsoMatch: ["session/", "stream", "verify", "prefetch"],
+    const cap = await kino.browser.capture(url, {
+      timeoutMs: 20000, captureAll: true, returnCookiesOnTimeout: true, alsoMatch: ["/api/"],
     });
     kino.storage.set("dump", JSON.stringify({
       ua: cap.userAgent || "",
@@ -17,7 +18,7 @@ export async function resolve(ref) {
       fu: cap.finalUrl, to: !!cap.timedOut,
     }));
   } catch (e) {
-    kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
+    kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e), url }));
   }
   return null;
 }
