@@ -1,7 +1,7 @@
 {
   "id": "kinora-probe",
   "name": "Kinora probe",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "apiVersion": 21,
   "description": "Sonda de Kinora.",
   "entry": "plugin.js",
