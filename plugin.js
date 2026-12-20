@@ -1,28 +1,25 @@
 const BASE = "https://kinora.com.co";
-const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Captura la cookie y prueba endpoints." };
+const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Captura sesión de media." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
 export async function resolve(ref) {
   kino.storage.set("hit", String(ref) + " " + Date.now());
-  let pick = null;
   try {
     const cap = await kino.browser.capture(BASE + "/", {
-      timeoutMs: 25000, captureAll: true, match: "/api/", returnCookiesOnTimeout: true,
+      timeoutMs: 25000, captureAll: true, returnCookiesOnTimeout: true,
+      alsoMatch: ["session/", "stream", "verify", "prefetch"],
     });
-    const list = cap.media || [];
-    pick = list.find((x) => /m3u8|mpd/i.test(x.url + " " + (x.mime || ""))) || list[0] || null;
     kino.storage.set("dump", JSON.stringify({
       ua: cap.userAgent || "",
       ck: cap.cookies || {},
-      media: list.map((x) => [x.mime, x.url, x.headers]),
-      reqs: (cap.requests || []).map((q) => q.method + " " + q.url).slice(0, 8),
+      reqs: (cap.requests || []).map((q) => ({ m: q.method, u: q.url, h: q.headers })),
+      media: (cap.media || []).map((x) => [x.mime, x.url]),
       fu: cap.finalUrl, to: !!cap.timedOut,
     }));
   } catch (e) {
     kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
   }
-  if (!pick) return null;
-  return { url: pick.url, mime: pick.mime || "application/octet-stream", headers: pick.headers || {} };
+  return null;
 }
 export async function action(key) {
   if (key === "estado") {
