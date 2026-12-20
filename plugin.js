@@ -1,26 +1,31 @@
 const BASE = "https://kinora.com.co";
-const DEF = BASE + "/";
-const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Captura sesión de media." };
+const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Verifica el gate y prueba catálogo." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
 export async function resolve(ref) {
-  const url = kino.config.get("url") || DEF;
-  kino.storage.set("hit", String(url) + " " + Date.now());
+  kino.storage.set("hit", String(ref) + " " + Date.now());
   try {
-    const cap = await kino.browser.capture(url, {
+    const cap = await kino.browser.capture(BASE + "/", {
       timeoutMs: 25000, captureAll: true, returnCookiesOnTimeout: true,
-      match: "session/verify|api/stream|api/prefetch", alsoMatch: ["/api/"],
+      waitForCookie: "kinora_media_visit", alsoMatch: ["/api/"],
     });
     const ck = cap.cookies || {};
+    let probe = "no";
+    try {
+      const r = await kino.fetch(BASE + "/api/search?q=odisea&type=movie&audio=all&ui_lang=es-MX", {
+        headers: { "Referer": BASE + "/", "Accept": "*/*" },
+      });
+      const j = r.json();
+      probe = r.status + " " + String((j && j.results && j.results[0] && j.results[0].title) || "");
+    } catch (e) { probe = "ERR " + String((e && e.message) || e).slice(0, 60); }
     kino.storage.set("dump", JSON.stringify({
-      reqs: (cap.requests || []).filter((q) => String(q.url || "").includes("kinora.com.co"))
-        .map((q) => q.url + " | " + Object.keys(q.headers || {}).join(",") + " | " + String((q.headers || {})["X-Kinora-Turnstile"] || (q.headers || {})["x-kinora-turnstile"] || "").slice(0, 40)),
-      media: (cap.media || []).map((x) => String(x.url).slice(0, 80)),
-      ck: Object.keys(ck).filter((n) => /kinora|^cf_|^__cf/i.test(n)).map((n) => n + "=" + String(ck[n]).slice(0, 60)),
+      probe,
       to: !!cap.timedOut,
+      ck: Object.keys(ck).filter((n) => /kinora|^cf_|^__cf/i.test(n)).map((n) => n + "=" + String(ck[n]).slice(0, 70)),
+      reqs: (cap.requests || []).map((q) => String(q.url || "").slice(0, 70)).slice(0, 10),
     }));
   } catch (e) {
-    kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e), url }));
+    kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
   }
   return null;
 }
