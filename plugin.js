@@ -7,13 +7,15 @@ export async function home() { return [{ id: "sonda", title: "Sonda", items: [IT
 export async function resolve() { return null; }
 
 function hdrs(ck, ua) {
-  return {
-    "Cookie": ck, "User-Agent": ua, "Referer": WATCH, "Origin": BASE,
+  const h = {
+    "User-Agent": ua, "Referer": WATCH, "Origin": BASE,
     "Accept": "*/*", "Accept-Language": "es-CO,es;q=0.9",
     "sec-ch-ua": '"Android WebView";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
     "sec-ch-ua-mobile": "?1", "sec-ch-ua-platform": '"Android"',
     "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
   };
+  if (ck) h.Cookie = ck;
+  return h;
 }
 
 export async function action(key) {
@@ -25,8 +27,8 @@ export async function action(key) {
       });
       const ck = r.cookies || {};
       const cookie = Object.keys(ck).map((n) => n + "=" + ck[n]).join("; ");
-      const ua = r.userAgent || "Mozilla/5.0 (Linux; Android 12; SM-G970U1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36";
-      const b1 = await kino.fetch(BASE + "/api/session/bootstrap", { method: "POST", headers: hdrs(cookie, ua), cookies: false });
+      const ua = r.userAgent || "Mozilla/5.0 (Linux; Android 12; SM-G970U1 Build/SP1A.210812.016) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36";
+      const b1 = await kino.fetch(BASE + "/api/session/bootstrap", { method: "POST", headers: hdrs(cookie, ua), cookies: true });
       const bb = b1.text().slice(0, 240);
       let hdr = "";
       try {
@@ -36,7 +38,7 @@ export async function action(key) {
       let stream = { s: 0, b: "sin challenge" };
       if (hdr) {
         const r2 = await kino.fetch(BASE + "/api/stream?id=1306519&media=movie&audio=sub&ui_lang=es-MX", {
-          headers: Object.assign(hdrs(cookie, ua), { "X-Kinora-Media": hdr }), cookies: false,
+          headers: Object.assign(hdrs(null, ua), { "X-Kinora-Media": hdr }), cookies: true,
         });
         stream = { s: r2.status, b: r2.text().slice(0, 320) };
       }
