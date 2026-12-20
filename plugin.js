@@ -6,15 +6,14 @@ export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
 export async function resolve() { return null; }
 
-async function call(path, ck, method) {
-  const r = await kino.fetch(BASE + path, {
-    method: method || "GET",
-    headers: { "Cookie": ck, "Referer": WATCH, "Accept": "*/*" },
-    cookies: false,
-  });
-  let b = "";
-  try { b = r.text().slice(0, 240); } catch (e) { b = "ERR"; }
-  return { s: r.status, b };
+function hdrs(ck, ua) {
+  return {
+    "Cookie": ck, "User-Agent": ua, "Referer": WATCH, "Origin": BASE,
+    "Accept": "*/*", "Accept-Language": "es-CO,es;q=0.9",
+    "sec-ch-ua": '"Android WebView";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
+    "sec-ch-ua-mobile": "?1", "sec-ch-ua-platform": '"Android"',
+    "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
+  };
 }
 
 export async function action(key) {
@@ -26,29 +25,23 @@ export async function action(key) {
       });
       const ck = r.cookies || {};
       const cookie = Object.keys(ck).map((n) => n + "=" + ck[n]).join("; ");
-      const boot = await call("/api/session/bootstrap", cookie, "POST");
+      const ua = r.userAgent || "Mozilla/5.0 (Linux; Android 12; SM-G970U1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36";
+      const b1 = await kino.fetch(BASE + "/api/session/bootstrap", { method: "POST", headers: hdrs(cookie, ua), cookies: false });
+      const bb = b1.text().slice(0, 240);
       let hdr = "";
       try {
-        const j = JSON.parse(boot.b);
-        const h = j.challenge || "";
-        if (h) {
-          const d = await kino.crypto.hash("sha256", h, { outputEncoding: "hex" });
-          hdr = h + "." + d;
-        }
+        const h = (JSON.parse(bb) || {}).challenge || "";
+        if (h) hdr = h + "." + (await kino.crypto.hash("sha256", h, { outputEncoding: "hex" }));
       } catch (e) {}
       let stream = { s: 0, b: "sin challenge" };
       if (hdr) {
         const r2 = await kino.fetch(BASE + "/api/stream?id=1306519&media=movie&audio=sub&ui_lang=es-MX", {
-          headers: { "Cookie": cookie, "X-Kinora-Media": hdr, "Referer": WATCH, "Accept": "*/*" },
-          cookies: false,
+          headers: Object.assign(hdrs(cookie, ua), { "X-Kinora-Media": hdr }), cookies: false,
         });
-        stream = { s: r2.status, b: r2.text().slice(0, 300) };
+        stream = { s: r2.status, b: r2.text().slice(0, 320) };
       }
-      kino.storage.set("dump", JSON.stringify({
-        st: r.status, names: Object.keys(ck),
-        boot, hdr: hdr.slice(0, 24), stream,
-      }));
-      return { message: "boot=" + boot.s + " stream=" + stream.s };
+      kino.storage.set("dump", JSON.stringify({ st: r.status, names: Object.keys(ck), boot: { s: b1.status, b: bb }, hdr: hdr.slice(0, 20), stream }));
+      return { message: "boot=" + b1.status + " stream=" + stream.s };
     } catch (e) {
       kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
       return { message: "ERR " + String((e && e.message) || e).slice(0, 70) };
