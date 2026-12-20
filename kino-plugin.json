@@ -1,7 +1,7 @@
 {
   "id": "kinora-probe",
   "name": "Kinora probe",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "apiVersion": 21,
   "description": "Sonda de Kinora.",
   "entry": "plugin.js",
@@ -9,6 +9,7 @@
   "browser": "pages",
   "capabilities": ["search", "home", "resolve"],
   "settings": [
+    { "key": "url", "type": "url", "label": "URL de ficha" },
     { "key": "estado", "type": "action", "label": "Estado" },
     { "key": "leer", "type": "action", "label": "Leer volcado" },
     { "key": "d0", "type": "text", "label": "d0" },
