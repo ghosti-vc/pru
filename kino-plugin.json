@@ -1,11 +1,11 @@
 {
   "id": "kinora-probe",
   "name": "Kinora probe",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "apiVersion": 21,
   "description": "Sonda de Kinora.",
   "entry": "plugin.js",
-  "hosts": ["kinora.com.co", "go.gometaru.com", "*.gometaru.com"],
+  "hosts": ["kinora.com.co", "go.gometaru.com", "*.gometaru.com", "awta.pirazuno.com", "*.pirazuno.com"],
   "browser": "pages",
   "visualBrowser": true,
   "capabilities": ["search", "home", "resolve"],
