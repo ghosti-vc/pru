@@ -12,9 +12,9 @@ export async function resolve() {
     });
     const ck = cap.cookies || {};
     kino.storage.set("dump", JSON.stringify({
-      ck: Object.keys(ck).map((n) => n + "=" + ck[n]),
       reqs: (cap.requests || []).map((q) => String(q.url).replace("https://kinora.com.co", "") + " | " + String((q.headers || {})["X-Kinora-Turnstile"] || (q.headers || {})["x-kinora-turnstile"] || "-").slice(0, 30)),
-      media: (cap.media || []).map((m) => String(m.url).slice(0, 90)),
+      media: (cap.media || []).map((m) => String(m.url).slice(0, 80)),
+      ck: Object.keys(ck).filter((n) => /kinora|^cf_|^__cf/i.test(n)).map((n) => n + "=" + ck[n]),
       to: !!cap.timedOut,
     }));
   } catch (e) {
