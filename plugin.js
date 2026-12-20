@@ -1,34 +1,58 @@
 const BASE = "https://kinora.com.co";
 const WATCH = BASE + "/peliculas/la-odisea/watch";
-const GUESS = ["kinora_media_session", "kinora_session", "kinora_media", "kinora_play", "kinora_play_session", "kinora_media_play", "kinora_media_token", "kinora_token", "kinora_auth", "kinora_sid", "kinora_media_ok", "kinora_verified", "kinora_gate", "kinora_media_visit", "cf_clearance", "__cf_bm"];
-const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Abre ventana y captura sesión." };
+const GUESS = ["kinora_media", "kinora_media_visit", "cf_clearance", "__cf_bm", "kinora_session"];
+const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Verifica y prueba bootstrap+stream." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
 export async function resolve() { return null; }
+
+async function call(path, ck, method) {
+  const r = await kino.fetch(BASE + path, {
+    method: method || "GET",
+    headers: { "Cookie": ck, "Referer": WATCH, "Accept": "*/*" },
+    cookies: false,
+  });
+  let b = "";
+  try { b = r.text().slice(0, 240); } catch (e) { b = "ERR"; }
+  return { s: r.status, b };
+}
+
 export async function action(key) {
   if (key === "abrir") {
     try {
       const r = await kino.visualBrowser.open({
         url: WATCH, title: "Verifica, play y Listo", timeoutMs: 240000,
-        collect: { cookies: GUESS, html: true, finalUrl: true },
+        collect: { cookies: GUESS },
       });
-      const h = String(r.html || "");
-      const found = (h.match(/https?:\/\/[^"'\\\s]+\.(?:m3u8|mp4)[^"'\\\s]*/gi) || []).slice(0, 3);
       const ck = r.cookies || {};
+      const cookie = Object.keys(ck).map((n) => n + "=" + ck[n]).join("; ");
+      const boot = await call("/api/session/bootstrap", cookie, "POST");
+      let hdr = "";
+      try {
+        const j = JSON.parse(boot.b);
+        const h = j.challenge || "";
+        if (h) {
+          const d = await kino.crypto.hash("sha256", h, { outputEncoding: "hex" });
+          hdr = h + "." + d;
+        }
+      } catch (e) {}
+      let stream = { s: 0, b: "sin challenge" };
+      if (hdr) {
+        const r2 = await kino.fetch(BASE + "/api/stream?id=1306519&media=movie&audio=sub&ui_lang=es-MX", {
+          headers: { "Cookie": cookie, "X-Kinora-Media": hdr, "Referer": WATCH, "Accept": "*/*" },
+          cookies: false,
+        });
+        stream = { s: r2.status, b: r2.text().slice(0, 300) };
+      }
       kino.storage.set("dump", JSON.stringify({
-        st: r.status, fu: r.finalUrl,
-        names: Object.keys(ck),
-        ck: Object.keys(ck).map((n) => n + "=" + String(ck[n])),
-        found, hl: h.length,
+        st: r.status, names: Object.keys(ck),
+        boot, hdr: hdr.slice(0, 24), stream,
       }));
-      return { message: "st=" + r.status + " ck=" + Object.keys(ck).length + " hl=" + h.length + " f=" + found.length };
+      return { message: "boot=" + boot.s + " stream=" + stream.s };
     } catch (e) {
       kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
-      return { message: "ERR " + String((e && e.message) || e).slice(0, 80) };
+      return { message: "ERR " + String((e && e.message) || e).slice(0, 70) };
     }
-  }
-  if (key === "estado") {
-    return { message: "keys=" + kino.storage.keys().join(",") };
   }
   if (key !== "leer") return null;
   const s = kino.storage.get("dump") || '{"error":"sin volcado"}';
