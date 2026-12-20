@@ -7,7 +7,7 @@ export async function resolve(ref) {
   try {
     const cap = await kino.browser.capture(BASE + "/", {
       timeoutMs: 25000, captureAll: true, returnCookiesOnTimeout: true,
-      waitForCookie: "kinora_media_visit", alsoMatch: ["/api/"],
+      waitForCookie: "kinora_media_visit", match: "api/", alsoMatch: ["session/", "stream", "verify"],
     });
     const ck = cap.cookies || {};
     let probe = "no";
