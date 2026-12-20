@@ -13,11 +13,10 @@ export async function resolve(ref) {
     });
     const ck = cap.cookies || {};
     kino.storage.set("dump", JSON.stringify({
-      ua: (cap.userAgent || "").slice(0, 60),
-      ck: Object.keys(ck).map((n) => n + "=" + String(ck[n]).slice(0, 36)),
       reqs: (cap.requests || []).filter((q) => String(q.url || "").includes("kinora.com.co"))
-        .map((q) => q.url + " | " + Object.keys(q.headers || {}).join(",") + " | " + String((q.headers || {})["X-Kinora-Turnstile"] || (q.headers || {})["x-kinora-turnstile"] || "").slice(0, 45)),
-      media: (cap.media || []).map((x) => String(x.url).slice(0, 90)),
+        .map((q) => q.url + " | " + Object.keys(q.headers || {}).join(",") + " | " + String((q.headers || {})["X-Kinora-Turnstile"] || (q.headers || {})["x-kinora-turnstile"] || "").slice(0, 40)),
+      media: (cap.media || []).map((x) => String(x.url).slice(0, 80)),
+      ck: Object.keys(ck).filter((n) => /kinora|^cf_|^__cf/i.test(n)).map((n) => n + "=" + String(ck[n]).slice(0, 60)),
       to: !!cap.timedOut,
     }));
   } catch (e) {
@@ -34,4 +33,4 @@ export async function action(key) {
   const set = {};
   for (let i = 0; i < 8; i++) set["d" + i] = s.slice(i * 480, (i + 1) * 480);
   return { message: "len " + s.length, setSettings: set };
-} 
+}
