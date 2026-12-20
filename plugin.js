@@ -1,28 +1,33 @@
 const BASE = "https://kinora.com.co";
 const WATCH = BASE + "/peliculas/la-odisea/watch";
-const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Pulsa play y captura stream." };
+const GUESS = ["kinora_media", "kinora_media_visit", "cf_clearance"];
+const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Reproduce y captura el HTML." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
-export async function resolve() {
-  kino.storage.set("hit", String(Date.now()));
-  try {
-    const cap = await kino.browser.capture(WATCH, {
-      timeoutMs: 25000, captureAll: true, returnCookiesOnTimeout: true,
-      match: "api/stream", alsoMatch: ["session/", "api/stream/backup"],
-    });
-    const ck = cap.cookies || {};
-    kino.storage.set("dump", JSON.stringify({
-      reqs: (cap.requests || []).map((q) => String(q.url).replace("https://kinora.com.co", "") + " | " + String((q.headers || {})["X-Kinora-Turnstile"] || (q.headers || {})["x-kinora-turnstile"] || "-").slice(0, 30)),
-      media: (cap.media || []).map((m) => String(m.url).slice(0, 80)),
-      ck: Object.keys(ck).filter((n) => /kinora|^cf_|^__cf/i.test(n)).map((n) => n + "=" + ck[n]),
-      to: !!cap.timedOut,
-    }));
-  } catch (e) {
-    kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
-  }
-  return null;
-}
+export async function resolve() { return null; }
 export async function action(key) {
+  if (key === "abrir") {
+    try {
+      const r = await kino.visualBrowser.open({
+        url: WATCH, title: "Verifica, elige idioma, espera y Listo", timeoutMs: 240000,
+        collect: { cookies: GUESS, html: true },
+      });
+      const h = String(r.html || "");
+      const urls = Array.from(new Set(h.match(/https?:\/\/[^"'\\\s]{10,200}/g) || []))
+        .filter((u) => /\.(jpg|jpeg|png|m3u8|mp4|ts)(\?|$)|segment|seg-|\/hls\//i.test(u)).slice(0, 12);
+      const vids = (h.match(/<video[^>]{0,300}>/gi) || []).slice(0, 3);
+      const srcs = (h.match(/<source[^>]{0,200}>/gi) || []).slice(0, 3);
+      kino.storage.set("dump", JSON.stringify({
+        st: r.status, hl: h.length, hasVideo: /<video/i.test(h),
+        urls, vids, srcs,
+        ck: Object.keys(r.cookies || {}).map((n) => n + "=" + String(r.cookies[n]).slice(0, 30)),
+      }));
+      return { message: "st=" + r.status + " hl=" + h.length + " u=" + urls.length };
+    } catch (e) {
+      kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
+      return { message: "ERR " + String((e && e.message) || e).slice(0, 70) };
+    }
+  }
   if (key !== "leer") return null;
   const s = kino.storage.get("dump") || '{"error":"sin volcado"}';
   const set = {};
