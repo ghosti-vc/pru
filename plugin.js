@@ -1,6 +1,6 @@
 const BASE = "https://kinora.com.co";
 const WATCH = BASE + "/peliculas/la-odisea/watch";
-const GUESS = ["kinora_media_session", "kinora_session", "kinora_media", "kinora_play", "kinora_play_session", "kinora_media_play", "kinora_media_token", "kinora_token", "kinora_auth", "kinora_sid", "kinora_media_ok", "kinora_verified", "kinora_gate", "cf_clearance", "__cf_bm"];
+const GUESS = ["kinora_media_session", "kinora_session", "kinora_media", "kinora_play", "kinora_play_session", "kinora_media_play", "kinora_media_token", "kinora_token", "kinora_auth", "kinora_sid", "kinora_media_ok", "kinora_verified", "kinora_gate", "kinora_media_visit", "cf_clearance", "__cf_bm"];
 const ITEM = { id: "probe", ref: "probe", title: "Sonda Kinora", kind: "movie", poster: BASE + "/assets/og-kinora.jpg", overview: "Abre ventana y captura sesión." };
 export async function search() { return [ITEM]; }
 export async function home() { return [{ id: "sonda", title: "Sonda", items: [ITEM] }]; }
@@ -9,7 +9,7 @@ export async function action(key) {
   if (key === "abrir") {
     try {
       const r = await kino.visualBrowser.open({
-        url: WATCH, title: "Verifica y dale play", timeoutMs: 180000,
+        url: WATCH, title: "Verifica, play y Listo", timeoutMs: 240000,
         collect: { cookies: GUESS, html: true, finalUrl: true },
       });
       const h = String(r.html || "");
