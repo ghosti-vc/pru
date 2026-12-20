@@ -40,9 +40,13 @@ export async function action(key) {
         const r2 = await kino.fetch(BASE + "/api/stream?id=1306519&media=movie&audio=sub&ui_lang=es-MX", {
           headers: Object.assign(hdrs(null, ua), { "X-Kinora-Media": hdr }), cookies: true,
         });
-        stream = { s: r2.status, b: r2.text().slice(0, 320) };
+        stream = { s: r2.status, b: r2.text().slice(0, 300) };
       }
-      kino.storage.set("dump", JSON.stringify({ st: r.status, names: Object.keys(ck), boot: { s: b1.status, b: bb }, hdr: hdr.slice(0, 20), stream }));
+      kino.storage.set("dump", JSON.stringify({
+        st: r.status, names: Object.keys(ck),
+        ck: Object.keys(ck).map((n) => n + "=" + ck[n]),
+        boot: { s: b1.status, b: bb }, hdr: hdr.slice(0, 20), stream,
+      }));
       return { message: "boot=" + b1.status + " stream=" + stream.s };
     } catch (e) {
       kino.storage.set("dump", JSON.stringify({ error: String((e && e.message) || e) }));
