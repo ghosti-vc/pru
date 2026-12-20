@@ -7,7 +7,7 @@ export async function resolve() {
   kino.storage.set("hit", String(Date.now()));
   try {
     const cap = await kino.browser.capture(WATCH, {
-      timeoutMs: 30000, captureAll: true, returnCookiesOnTimeout: true,
+      timeoutMs: 25000, captureAll: true, returnCookiesOnTimeout: true,
       match: "api/stream|session/", alsoMatch: ["api/"],
       waitForCookie: "kinora_media",
     });
