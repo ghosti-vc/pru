@@ -1,24 +1,26 @@
 {
-  "id": "kinora-probe",
-  "name": "Kinora probe",
-  "version": "4.2.0",
-  "apiVersion": 21,
-  "description": "Sonda de Kinora.",
+  "id": "kinora",
+  "apiVersion": 20,
+  "version": "1.0.1",
+  "name": "Kinora",
+  "description": "Películas y series en español latino y castellano (también inglés y más). Gratis y sin cuenta.",
   "entry": "plugin.js",
-  "hosts": ["kinora.com.co", "go.gometaru.com", "*.gometaru.com", "awta.pirazuno.com", "*.pirazuno.com", "webls.net", "*.webls.net"],
-  "browser": "pages",
-  "visualBrowser": true,
-  "capabilities": ["search", "home", "resolve"],
+  "icon": "icon.png",
+  "hosts": [
+    "kinora.com.co",
+    "image.tmdb.org"
+  ],
+  "fetchHosts": "any",
+  "streamHosts": "any",
+  "capabilities": ["home", "search", "episodes", "resolve"],
   "settings": [
-    { "key": "abrir", "type": "action", "label": "1. Abrir y verificar" },
-    { "key": "leer", "type": "action", "label": "Leer volcado" },
-    { "key": "d0", "type": "text", "label": "d0" },
-    { "key": "d1", "type": "text", "label": "d1" },
-    { "key": "d2", "type": "text", "label": "d2" },
-    { "key": "d3", "type": "text", "label": "d3" },
-    { "key": "d4", "type": "text", "label": "d4" },
-    { "key": "d5", "type": "text", "label": "d5" },
-    { "key": "d6", "type": "text", "label": "d6" },
-    { "key": "d7", "type": "text", "label": "d7" }
+    {
+      "key": "audio",
+      "type": "select",
+      "label": "Idioma de audio",
+      "default": "es-MX",
+      "values": ["es-MX", "es-ES", "en", "fr", "de", "pt-BR"],
+      "help": "Idioma preferido al reproducir (si el título lo tiene en Kinora)."
+    }
   ]
 }
